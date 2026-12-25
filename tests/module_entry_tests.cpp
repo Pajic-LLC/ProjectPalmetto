@@ -4,16 +4,23 @@
 #include <stdexcept>
 #include <string>
 #include <array>
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+#include "native_gamepad_feed.hpp"
+#endif
 using namespace palmetto;
 extern "C" bool vice_game_module_load(std::uint32_t,const sdk::HostApi*,sdk::ModuleApi*) noexcept;
 #define CHECK(x) do {if(!(x))throw std::runtime_error(std::string(__func__)+":"+std::to_string(__LINE__)+" " #x);}while(false)
 struct MockHost {
-    sdk::HostApi api{};SceneRoles roles=*resolve_roles(palmetto_scene_spec());
+    sdk::HostApi api{};
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+    test_native_pad::Feed shared_pad{};
+#endif
+    SceneRoles roles=*resolve_roles(palmetto_scene_spec());
     std::array<sdk::EntitySnapshot,7> objects{};sdk::CharacterAttachmentSnapshot attachment{};sdk::VehicleSnapshot vehicle{};
-    bool attach_ok=true,detach_ok=false,ray_ok=true,entity_bad=false,has_rig=false,npc_grounded=true,npc_attached=false;
+    bool attach_ok=true,attach_wrong_carrier=false,detach_ok=false,ray_ok=true,entity_bad=false,has_rig=false,npc_grounded=true,npc_attached=false;
     float actor_height=1.5F,actor_radius=.31F;
     unsigned player_commands=0,positive_jumps=0,drive_commands=0,brake_commands=0,attach_calls=0,detach_calls=0,camera_calls=0,first_person_calls=0;
-    unsigned npc_nonzero[2]{};float npc_last_motion[2]{};unsigned npc_zero[2]{};std::string hint;std::uint64_t ticks=29;float last_throttle=0;
+    unsigned npc_nonzero[2]{};float npc_last_motion[2]{};unsigned npc_zero[2]{};std::string hint;std::uint64_t ticks=29;float last_throttle=0,last_steering=0,last_brake=0; sdk::Vector3 last_player{};sdk::CameraPose last_camera{};
     MockHost(){
         api.context=this;
         const auto set=[&](unsigned n,sdk::EntityId id,std::uint32_t flags,double x,double z){auto& e=objects[n];e.id=id;e.flags=flags;e.region=1;e.fidelity=2;e.position[0]=x;e.position[2]=z;};
@@ -30,17 +37,17 @@ struct MockHost {
             auto& h=*static_cast<MockHost*>(p);if(vice_bridge::equal(id,h.roles.actor)){*out=h.attachment;return sdk::Result::success;}
             if(vice_bridge::equal(id,h.roles.npcs[0])||vice_bridge::equal(id,h.roles.npcs[1])){*out={};if(h.npc_attached&&vice_bridge::equal(id,h.roles.npcs[0])){out->attached=1;out->carrier=h.roles.vehicle;}return sdk::Result::success;}return sdk::Result::no_character;};
         api.control_character=[](void* p,sdk::EntityId id,sdk::Vector3 v,float jump) noexcept {
-            auto& h=*static_cast<MockHost*>(p);if(vice_bridge::equal(id,h.roles.actor)){++h.player_commands;if(jump>0)++h.positive_jumps;return h.attachment.attached?sdk::Result::attached:sdk::Result::success;}
+            auto& h=*static_cast<MockHost*>(p);if(vice_bridge::equal(id,h.roles.actor)){++h.player_commands;h.last_player=v;if(jump>0)++h.positive_jumps;return h.attachment.attached?sdk::Result::attached:sdk::Result::success;}
             for(unsigned i=0;i<2;++i)if(vice_bridge::equal(id,h.roles.npcs[i])){h.npc_last_motion[i]=std::hypot(v.x,v.z);if(h.npc_last_motion[i]>0)++h.npc_nonzero[i];else ++h.npc_zero[i];return sdk::Result::success;}
             return sdk::Result::no_character;};
         api.read_vehicle=[](void* p,sdk::EntityId id,sdk::VehicleSnapshot* out) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;*out=h.vehicle;return sdk::Result::success;};
-        api.control_vehicle=[](void* p,sdk::EntityId id,float t,float,float b) noexcept {
+        api.control_vehicle=[](void* p,sdk::EntityId id,float t,float steer,float b) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;
-            ++h.drive_commands;if(b==1)++h.brake_commands;h.last_throttle=t;return sdk::Result::success;};
+            ++h.drive_commands;if(b==1)++h.brake_commands;h.last_throttle=t;h.last_steering=steer;h.last_brake=b;return sdk::Result::success;};
         api.attach_character=[](void* p,sdk::EntityId actor,sdk::EntityId carrier,sdk::Vector3,float) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(actor,h.roles.actor)||!vice_bridge::equal(carrier,h.roles.vehicle))return sdk::Result::invalid_argument;
-            ++h.attach_calls;if(!h.attach_ok)return sdk::Result::blocked;h.attachment.attached=1;h.attachment.carrier=carrier;return sdk::Result::success;};
+            ++h.attach_calls;if(!h.attach_ok)return sdk::Result::blocked;h.attachment.attached=1;h.attachment.carrier=h.attach_wrong_carrier?h.roles.environment:carrier;return sdk::Result::success;};
         api.detach_character=[](void* p,sdk::EntityId actor,sdk::Vector3,float,float) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(actor,h.roles.actor))return sdk::Result::invalid_argument;
             ++h.detach_calls;if(!h.detach_ok)return sdk::Result::blocked;h.attachment={};return sdk::Result::success;};
@@ -51,7 +58,7 @@ struct MockHost {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.camera))return sdk::Result::no_camera;*out={};return sdk::Result::success;};
         api.set_camera_pose=[](void* p,sdk::EntityId id,const sdk::CameraPose* pose) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.camera)||!pose)return sdk::Result::no_camera;
-            ++h.camera_calls;return sdk::Result::success;};
+            ++h.camera_calls;h.last_camera=*pose;return sdk::Result::success;};
         api.raycast_solid=[](void* p,const sdk::SolidRayQuery*,sdk::SolidRaySnapshot* out) noexcept {
             auto& h=*static_cast<MockHost*>(p);*out={};return h.ray_ok?sdk::Result::success:sdk::Result::unavailable;};
         api.read_world_clock=[](void* p,sdk::WorldClockSnapshot* out) noexcept {auto& h=*static_cast<MockHost*>(p);*out={};out->ticks=h.ticks;return sdk::Result::success;};
@@ -100,6 +107,12 @@ void test_vehicle_authority_and_neutral(){
     m.key(sdk::Key::e,false);m.key(sdk::Key::w,true);m.tick();CHECK(m.h.last_throttle==1);
     m.key(sdk::Key::e,true);m.tick();CHECK(m.h.detach_calls==1&&m.h.attachment.attached&&m.h.brake_commands>0);
     const auto brakes=m.h.brake_commands;m.focus(false);CHECK(m.h.brake_commands>brakes);
+}
+void test_postmutation_unrelated_carrier_not_camera_or_radio(){
+    Module m;m.start();m.h.attach_wrong_carrier=true;
+    m.key(sdk::Key::e,true);m.tick();
+    CHECK(m.h.attach_calls==1&&m.h.attachment.attached&&m.h.camera_calls==0&&m.h.drive_commands==0);
+    const auto cameras=m.h.camera_calls;m.tick();CHECK(m.h.camera_calls==cameras&&m.h.drive_commands==0);
 }
 void test_camera_toggle_and_actual_world_tick(){
     Module m;m.start();m.tick();CHECK(m.h.camera_calls==1&&m.h.first_person_calls==0);
@@ -213,7 +226,93 @@ void test_trace_native_field_mapping(){
     struct Native {bool connected=true,south=true,cancel=true,north=true,view=true,hold=true,off=true;float lt=.6F,rt=.7F,move_x=.1F,move_y=.2F,x=.3F,y=.4F;};
     const auto p=map_existing_native_pad(Native{});CHECK(p.connected&&p.a&&p.b&&p.y&&p.view&&p.radio_hold&&p.radio_off&&p.lt==.6F&&p.look.z==.4F);
 }
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+extern "C" void vice_enable_gamepad_v1() noexcept;
+void shared_tick(Module& m,std::uint32_t buttons){m.h.shared_pad.next(buttons);++m.h.ticks;m.tick();}
+void arm_shared(Module& m) {test_native_pad::subscribe(m.h);m.start();shared_tick(m,0);shared_tick(m,0);}
+void test_shared_native_module_move_camera_tap(){
+    vice_enable_gamepad_v1(); // exact marker linked from actual game module
+    Module m;arm_shared(m);const auto initial=m.h.last_camera;
+    m.h.shared_pad.sample.left_y=.8F;m.h.shared_pad.sample.right_x=.75F;
+    shared_tick(m,0);CHECK(m.h.shared_pad.reads==3&&m.h.last_player.z>0&&m.h.last_camera.rotation[1]!=initial.rotation[1]);
+    m.h.shared_pad.sample.left_y=m.h.shared_pad.sample.right_x=0;
+    shared_tick(m,0);
+    shared_tick(m,pad_edge(PadEdge::view));CHECK(m.h.first_person_calls==1);
+    shared_tick(m,0);const auto count=m.h.first_person_calls;
+    m.h.shared_pad.tap(PadEdge::view);m.tick();CHECK(m.h.first_person_calls==count); // coalesced toggle to third person
+    m.h.shared_pad.tap(PadEdge::a);m.tick();CHECK(m.h.positive_jumps==1);
+    shared_tick(m,0);CHECK(m.h.positive_jumps==1);
+    const auto reads=m.h.shared_pad.reads;sdk::Frame frame{};m.module.frame(m.module.state,&m.h.api,&frame);
+    CHECK(m.h.shared_pad.reads==reads);
+}
+void test_shared_native_focus_and_real_short_tap(){
+    for(bool kick:{false,true}){
+        Module m;arm_shared(m);
+        m.h.shared_pad.sample.left_trigger=.7F;shared_tick(m,0);
+        CHECK(m.h.hint.find("focus has no")==std::string::npos);
+        if(kick){m.h.shared_pad.tap(PadEdge::a);m.tick();}
+        else {m.h.shared_pad.tap(PadEdge::b);m.tick();}
+        for(unsigned n=0;n<90;++n)shared_tick(m,0);
+        CHECK(m.h.npc_nonzero[0]>0&&m.h.npc_nonzero[1]==0&&m.h.positive_jumps==0);
+    }
+    Module m;arm_shared(m);
+    m.h.shared_pad.sample.left_trigger=.7F;shared_tick(m,pad_edge(PadEdge::a));
+    CHECK(m.h.hint.find("charge held")!=std::string::npos);
+    for(unsigned n=0;n<110;++n)shared_tick(m,pad_edge(PadEdge::a));
+    shared_tick(m,0);
+    for(unsigned n=0;n<90;++n)shared_tick(m,0);
+    CHECK(m.h.npc_nonzero[0]>0&&m.h.npc_nonzero[1]==0&&m.h.positive_jumps==0);
+}
+void test_shared_native_vehicle_and_reverse(){
+    Module m;arm_shared(m);
+    shared_tick(m,pad_edge(PadEdge::y));CHECK(m.h.attach_calls==1&&m.h.attachment.attached);
+    m.h.shared_pad.sample.right_trigger=.8F;m.h.shared_pad.sample.left_x=.6F;
+    shared_tick(m,0);CHECK(m.h.last_throttle==.8F&&m.h.last_steering>0);
+    m.h.shared_pad.sample.right_trigger=0;m.h.shared_pad.sample.left_trigger=.7F;
+    m.h.vehicle.forward_speed=2;shared_tick(m,0);CHECK(m.h.last_throttle==0&&m.h.last_brake==.7F);
+    m.h.vehicle.forward_speed=.1F;shared_tick(m,0);CHECK(m.h.last_throttle==-.7F&&m.h.last_brake==0);
+    m.h.vehicle.forward_speed=-1;shared_tick(m,0);CHECK(m.h.last_throttle==-.7F&&m.h.last_brake==0);
+    m.h.detach_ok=true;shared_tick(m,pad_edge(PadEdge::radio));
+    shared_tick(m,pad_edge(PadEdge::radio)|pad_edge(PadEdge::y));CHECK(m.h.detach_calls==0);
+    shared_tick(m,0);shared_tick(m,pad_edge(PadEdge::y));CHECK(m.h.detach_calls==1&&!m.h.attachment.attached);
+}
+void test_shared_native_gap_requires_raw_neutral(){
+    Module m;arm_shared(m);
+    m.h.shared_pad.sample.left_y=.7F;shared_tick(m,0);CHECK(m.h.last_player.z>0);
+    ++m.h.shared_pad.sample.sequence; // one skipped accepted snapshot
+    m.h.shared_pad.sample.left_y=.2F;shared_tick(m,0);CHECK(m.h.last_player.z==0);
+    // .2 would be below the previous rescaled neutral threshold, not the
+    // actual physical neutral deadzone. Held motion cannot rearm.
+    shared_tick(m,0);shared_tick(m,0);CHECK(m.h.last_player.z==0);
+    m.h.shared_pad.sample.left_y=0;shared_tick(m,0);shared_tick(m,0);
+    m.h.shared_pad.sample.left_y=.7F;shared_tick(m,0);CHECK(m.h.last_player.z>0);
+}
+void test_shared_native_loss_legacy_and_explicit_provider(){
+    Module m;arm_shared(m);
+    m.h.shared_pad.sample.left_trigger=.8F;shared_tick(m,pad_edge(PadEdge::a));
+    CHECK(m.h.hint.find("charge held")!=std::string::npos);
+    m.h.shared_pad.sample.connected=0;shared_tick(m,0);
+    m.h.shared_pad.sample.connected=1;shared_tick(m,pad_edge(PadEdge::a));
+    m.h.shared_pad.sample.left_trigger=0;shared_tick(m,0);shared_tick(m,0);
+    for(unsigned n=0;n<100;++n)shared_tick(m,0);
+    CHECK(m.h.npc_nonzero[0]==0&&m.h.positive_jumps==0);
+    m.h.shared_pad.sample.connected=0;shared_tick(m,0);
+    m.key(sdk::Key::space,true);shared_tick(m,0);CHECK(m.h.positive_jumps==1);
+    Module legacy;test_native_pad::subscribe(legacy.h);
+    legacy.h.api.size=sdk::host_api_v1_local_first_person_extent;legacy.start();
+    legacy.key(sdk::Key::space,true);legacy.tick();CHECK(legacy.h.positive_jumps==1&&legacy.h.shared_pad.reads==0);
+    MockHost explicit_host;test_native_pad::subscribe(explicit_host);
+    RuntimeModule explicit_module(palmetto_scene_spec(),&synthetic_provider);CHECK(explicit_module.start(&explicit_host.api));
+    sample={};sample.connected=true;explicit_module.update(&explicit_host.api,fixed_tick);
+    sample.a=true;explicit_module.update(&explicit_host.api,fixed_tick);CHECK(explicit_host.positive_jumps==1&&explicit_host.shared_pad.reads==0);
+    explicit_module.stop(&explicit_host.api);
+}
+#endif
 int main(){const std::array tests={test_role_parser_and_start_gate,test_keyboard_hop_and_wrong_tick,test_actual_keyboard_charge_and_one_neighbor,
-    test_focus_loss_cancels_charge,test_vehicle_authority_and_neutral,test_camera_toggle_and_actual_world_tick,test_external_provider_capability_and_disconnect,test_trace_native_field_mapping,test_real_scene_no_synthetic_fallback_and_disabled_interactions,test_verified_real_interaction_profile_and_drift,test_current_authored_facing_and_dummy_spacing,test_real_synthetic_dummy_one_shot_and_negative_geometry,test_lost_geometry_clears_owned_dummy_motion,test_read_only_stop_and_payload_sizes};
+    test_focus_loss_cancels_charge,test_vehicle_authority_and_neutral,test_postmutation_unrelated_carrier_not_camera_or_radio,test_camera_toggle_and_actual_world_tick,test_external_provider_capability_and_disconnect,test_trace_native_field_mapping,test_real_scene_no_synthetic_fallback_and_disabled_interactions,test_verified_real_interaction_profile_and_drift,test_current_authored_facing_and_dummy_spacing,test_real_synthetic_dummy_one_shot_and_negative_geometry,test_lost_geometry_clears_owned_dummy_motion,test_read_only_stop_and_payload_sizes
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+    ,test_shared_native_module_move_camera_tap,test_shared_native_focus_and_real_short_tap,test_shared_native_vehicle_and_reverse,test_shared_native_gap_requires_raw_neutral,test_shared_native_loss_legacy_and_explicit_provider
+#endif
+    };
     unsigned count=0;for(auto t:tests){try{t();++count;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<count<<" exported VICE module entry synthetic host cases passed (no VICE engine or game scene loaded)\n";}

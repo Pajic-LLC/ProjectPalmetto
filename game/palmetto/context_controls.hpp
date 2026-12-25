@@ -187,20 +187,42 @@ public:
 // One device snapshot per tick from an authorized native game-input adapter.
 // Mapping implemented here is in semantic Xbox button terms, not an invented
 // SDK enum. The existing desktop native provider must supply actual samples.
+// Semantic native edge bits match VICE's gamepad-v1 wire positions. The
+// separately compiled SDK witness asserts each position against the real enum.
+enum class PadEdge : std::uint32_t {
+    a=1U<<0U,b=1U<<1U,x=1U<<2U,y=1U<<3U,radio=1U<<8U,view=1U<<10U,
+    l3=1U<<12U,r3=1U<<13U
+};
+inline constexpr std::uint32_t pad_edge(PadEdge b) noexcept{return static_cast<std::uint32_t>(b);}
 struct PadSample {
     bool connected=false,a=false,b=false,y=false,view=false,radio_hold=false,radio_off=false;
     float lt=0,rt=0;Planar move{},look{};
     // Only a verified provider may advertise the actual west-button field.
     bool use_x_available=false,use_x_held=false;
+    // Optional real accepted-update edge accumulation from the shared VICE
+    // provider. Legacy verified held-only providers retain old behavior.
+    bool observed_edges=false,observed_neutral=false;
+    std::uint32_t observed_buttons=0,pressed=0,released=0;
 };
 struct PadIntent {
     ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
-    bool use_x_available=false,use_x_held=false;
+    bool use_x_available=false,use_x_held=false,shared_native=false;
 };
+struct ControllerDrive {float throttle=0,steering=0,brake=1;};
+inline ControllerDrive controller_drive(const PadIntent& p,float forward_speed) noexcept {
+    if(!std::isfinite(forward_speed)||!std::isfinite(p.throttle)||!std::isfinite(p.steering)||!std::isfinite(p.brake))return {};
+    ControllerDrive out{p.throttle,p.steering,p.brake};
+    // Shared normal controller: LT brakes forward travel; with RT released,
+    // near standstill or already reversing, LT requests signed reverse.
+    // Preserve old explicit provider recipe and authoritative physics.
+    if(p.shared_native&&p.throttle<=0.045F&&p.brake>0.10F&&forward_speed<=0.30F){out.throttle=-p.brake;out.brake=0;}
+    return out;
+}
 class PadRouter {
     PadSample previous_{};bool ready_=false,aim_=false,radio_=false,radio_suppressed_=false;
     static bool neutral(PadSample p) noexcept {
+        if(p.observed_edges)return p.observed_neutral&&!p.observed_buttons&&!p.pressed&&!p.released;
         return !p.a&&!p.b&&!p.y&&!p.view&&!p.radio_hold&&!p.radio_off&&(!p.use_x_available||!p.use_x_held)&&std::isfinite(p.lt)&&std::isfinite(p.rt)&&p.lt>=0&&p.rt>=0&&p.lt<0.1F&&p.rt<0.1F&&
                finite(p.move)&&finite(p.look)&&magnitude(p.move)<0.15F&&magnitude(p.look)<0.15F;
     }
@@ -211,26 +233,34 @@ public:
             out.actions.device_lost=ready_;ready_=false;aim_=radio_=radio_suppressed_=false;previous_={};return out;
         }
         if(!ready_){if(neutral(p)){ready_=true;previous_=p;}return out;}
-        out.pad_ready=true;out.look=limited(p.look,1);auto& actions=out.actions;
-        actions.movement.move=limited(p.move,1);actions.movement.interact_pressed=p.y&&!previous_.y;
-        actions.movement.camera_pressed=p.view&&!previous_.view;
+        out.pad_ready=true;out.shared_native=p.observed_edges;out.look=limited(p.look,1);auto& actions=out.actions;
+        const auto press=[&](PadEdge b,bool held,bool before){return p.observed_edges?(p.pressed&pad_edge(b))!=0:held&&!before;};
+        const auto release=[&](PadEdge b,bool held,bool before){return p.observed_edges?(p.released&pad_edge(b))!=0:!held&&before;};
+        actions.movement.move=limited(p.move,1);actions.movement.interact_pressed=press(PadEdge::y,p.y,previous_.y);
+        actions.movement.camera_pressed=press(PadEdge::view,p.view,previous_.view);
         if(!attached){
             radio_=radio_suppressed_=false;
-            out.use_x_available=p.use_x_available;out.use_x_held=p.use_x_available&&p.use_x_held;
+            out.use_x_available=p.use_x_available;out.use_x_held=p.use_x_available&&(p.use_x_held||press(PadEdge::x,p.use_x_held,previous_.use_x_held));
             aim_=aim_?p.lt>0.15F:p.lt>=0.25F;
-            actions.focus_held=aim_;actions.a_held=p.a;actions.a_pressed=p.a&&!previous_.a;
-            actions.a_released=!p.a&&previous_.a;actions.b_pressed=p.b&&!previous_.b;
+            actions.focus_held=aim_;actions.a_held=p.a;actions.a_pressed=press(PadEdge::a,p.a,previous_.a);
+            actions.a_released=release(PadEdge::a,p.a,previous_.a);actions.b_pressed=press(PadEdge::b,p.b,previous_.b);
             actions.movement.sprint=p.rt>0.5F;
         }else{
             aim_=false;out.throttle=std::clamp(p.rt,0.0F,1.0F);out.steering=std::clamp(p.move.x,-1.0F,1.0F);out.brake=std::clamp(p.lt,0.0F,1.0F);
             if(!p.radio_hold&&!radio_)radio_suppressed_=false;
-            if(p.radio_hold&&!radio_&&!radio_suppressed_){radio_=true;out.radio_open=true;}
+            // A complete radio click between accepted updates has no
+            // observed selector interval or hover: never commit from it.
+            if(p.radio_hold&&!radio_&&!radio_suppressed_&&
+               (!p.observed_edges||press(PadEdge::radio,p.radio_hold,previous_.radio_hold))){
+                radio_=true;out.radio_open=true;
+            }
+            out.radio_off=press(PadEdge::x,p.radio_off,previous_.radio_off);
             if(radio_){
                 out.radio_owns_input=true;
                 // Radio selection owns these face-button edges while mounted;
                 // no boxing/kick/hop or camera/vehicle transition from them.
-                out.radio_cancel=p.b&&!previous_.b;out.radio_off=p.radio_off&&!previous_.radio_off;
-                out.radio_confirm=!p.radio_hold&&previous_.radio_hold&&!out.radio_cancel;
+                out.radio_cancel=press(PadEdge::b,p.b,previous_.b);
+                out.radio_confirm=release(PadEdge::radio,p.radio_hold,previous_.radio_hold)&&!out.radio_cancel;
                 actions.movement.interact_pressed=actions.movement.camera_pressed=false;
                 if(out.radio_cancel){radio_=false;radio_suppressed_=true;}
                 else if(out.radio_confirm||!p.radio_hold)radio_=false;

@@ -13,6 +13,77 @@ template<class NativePad> PadSample map_existing_native_pad(const NativePad& p) 
     out.radio_hold=p.hold;out.radio_off=p.off;out.lt=p.lt;out.rt=p.rt;
     out.move={p.move_x,p.move_y};out.look={p.x,p.y};return out;
 }
+// Read one controller snapshot only in an accepted module update. This
+// template checks the actual HostApi layout before touching the optional
+// appended callback, and compiles against the earlier header too. The
+// packet type is deduced from the genuine SDK callback (never redeclared).
+class SharedNativePad final {
+    std::uint64_t last_sequence_=0;
+    std::uint32_t last_buttons_=0;
+    bool have_buttons_=false;
+    static bool axis(float x,float lo,float hi) noexcept{return std::isfinite(x)&&x>=lo&&x<=hi;}
+    static Planar stick(float x,float y) noexcept {
+        const auto clamped=limited({x,y},1);
+        const auto length=magnitude(clamped);
+        if(length<=0.15F)return {};
+        const auto scale=(length-0.15F)/(0.85F*length);
+        return {clamped.x*scale,clamped.z*scale};
+    }
+    PadSample unavailable() noexcept {have_buttons_=false;last_buttons_=0;return {};}
+    template<class Context,class Result,class HostContext,class Snapshot>
+    PadSample read_packet(Context context,Result(*)(HostContext,Snapshot*) noexcept) noexcept {
+        Snapshot s{};
+        if(context.read_gamepad(s)!=vice::runtime::module::Result::success||
+           s.size<sizeof(Snapshot)||!s.sequence)return unavailable();
+        if(s.sequence<=last_sequence_)return unavailable();
+        const bool gap=last_sequence_&&s.sequence!=last_sequence_+1;
+        last_sequence_=s.sequence;
+        constexpr std::uint32_t known=(1U<<14U)-1U;
+        if(gap||s.connected!=1||s.focused!=1||s.armed!=1||s.reserved||
+           ((s.buttons|s.pressed|s.released)&~known)||
+           !axis(s.left_x,-1,1)||!axis(s.left_y,-1,1)||!axis(s.right_x,-1,1)||!axis(s.right_y,-1,1)||
+           !axis(s.left_trigger,0,1)||!axis(s.right_trigger,0,1))return unavailable();
+        if((s.pressed&~s.released&~s.buttons)||(s.released&~s.pressed&s.buttons))return unavailable();
+        if(have_buttons_){
+            // Real accumulated short tap (neutral -> neutral) is supported.
+            // Multiple ambiguous reversals while held, or missing transitions,
+            // never invent a release, tune, purchase or action.
+            if(((s.buttons&~last_buttons_)&~s.pressed)||((last_buttons_&~s.buttons)&~s.released)||
+               (s.pressed&s.released&(last_buttons_|s.buttons))||
+               (s.pressed&~s.released&last_buttons_)||(s.released&~s.pressed&~last_buttons_))
+                return unavailable();
+        }
+        have_buttons_=true;last_buttons_=s.buttons;
+        const auto held=[&](PadEdge b){return (s.buttons&pad_edge(b))!=0;};
+        PadSample p{};p.connected=true;p.a=held(PadEdge::a);p.b=held(PadEdge::b);
+        p.y=held(PadEdge::y);p.view=held(PadEdge::view);p.radio_hold=held(PadEdge::radio);
+        p.radio_off=held(PadEdge::x);p.use_x_available=true;p.use_x_held=p.radio_off;
+        p.lt=s.left_trigger;p.rt=s.right_trigger;p.move=stick(s.left_x,s.left_y);p.look=stick(s.right_x,s.right_y);
+        p.observed_edges=true;p.observed_buttons=s.buttons;p.pressed=s.pressed;p.released=s.released;
+        // Derive rearm from the actual pre-deadzone raw stick and trigger
+        // samples, matching the host's neutral threshold even after a game
+        // level missed update. Rescaled small motion must not rearm.
+        p.observed_neutral=!s.buttons&&!s.pressed&&!s.released&&
+            std::hypot(s.left_x,s.left_y)<=0.15F&&std::hypot(s.right_x,s.right_y)<=0.15F&&
+            s.left_trigger<=0.045F&&s.right_trigger<=0.045F;
+        return p;
+    }
+public:
+    void reset_session() noexcept {last_sequence_=0;have_buttons_=false;last_buttons_=0;}
+    // If the old SDK lacks the member, this branch is discarded. If a new
+    // SDK is compiled but an older host supplies a smaller table, no tail
+    // access or read occurs; Context independently checks it again.
+    template<class Host,class Context=vice::runtime::module::Context>
+    PadSample read(const Host* host) noexcept {
+        if constexpr(requires(const Host& h){ h.read_gamepad; }){
+            if(!host||host->size<offsetof(Host,read_gamepad)+sizeof(host->read_gamepad)||!host->read_gamepad)
+                return unavailable();
+            return read_packet(Context(host),host->read_gamepad);
+        }else{
+            (void)host;return unavailable();
+        }
+    }
+};
 struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false;float throttle=0,steering=0,brake=0;};
 class KeyboardRouter {
     using Key=vice::runtime::module::Key;

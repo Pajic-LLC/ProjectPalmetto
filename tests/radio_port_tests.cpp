@@ -35,6 +35,30 @@ void test_nonmutating_target_failure_retains_receiver(){
     port.cancel(&h.api);CHECK(port.enabled()&&h.gains[1]==0&&h.writes>writes);
     const auto after=h.writes;port.release_after_stop();CHECK(!port.enabled()&&h.writes==after);
 }
+void test_pad_hover_no_tune_until_confirmation_and_off(){
+    Host h;RadioPort port;auto spec=palmetto_scene_spec();spec.own_radio=catalog;const auto roles=*resolve_roles(spec);
+    CHECK(port.start(&h.api,spec,roles));KeyboardIntent keys{};keys.radio_next=true;
+    port.update(&h.api,true,{},keys);CHECK(h.gains[1]==1&&h.gains[2]==0);
+    PadRouter input;PadSample p;p.connected=true;p.observed_edges=true;
+    auto update=[&](std::uint32_t buttons,Planar look={}){
+        p.pressed=buttons&~p.observed_buttons;p.released=p.observed_buttons&~buttons;
+        p.observed_buttons=buttons;p.radio_hold=(buttons&pad_edge(PadEdge::radio))!=0;
+        p.radio_off=(buttons&pad_edge(PadEdge::x))!=0;p.b=(buttons&pad_edge(PadEdge::b))!=0;p.look=look;
+        p.observed_neutral=!buttons&&!p.pressed&&!p.released&&magnitude(look)<=.15F;
+        const auto intent=input.step(p,true,true,true);port.update(&h.api,true,intent,{});
+        return intent;
+    };
+    (void)update(0);(void)update(0);const auto before=h.writes;
+    auto intent=update(pad_edge(PadEdge::radio),{1,0});CHECK(intent.radio_open&&h.gains[1]==1&&h.gains[2]==0&&h.writes==before);
+    intent=update(pad_edge(PadEdge::radio)|pad_edge(PadEdge::b),{1,0});CHECK(intent.radio_cancel&&h.gains[1]==1&&h.writes==before);
+    (void)update(0);intent=update(pad_edge(PadEdge::radio),{1,0});CHECK(intent.radio_open&&h.writes==before);
+    intent=update(0);CHECK(intent.radio_confirm&&h.gains[1]==0&&h.gains[2]==1);
+    intent=update(pad_edge(PadEdge::x));CHECK(intent.radio_off&&h.gains[1]==0&&h.gains[2]==0);
+    // Real short selector tap with no observed held interval cannot open or tune.
+    (void)update(0);p.pressed=p.released=pad_edge(PadEdge::radio);p.observed_buttons=0;p.radio_hold=false;
+    const auto after=h.writes;intent=input.step(p,true,true,true);port.update(&h.api,true,intent,{});
+    CHECK(!intent.radio_open&&!intent.radio_confirm&&h.writes==after);
+}
 void test_mutating_fault_closes_and_stop_does_not_write(){
     Host h;RadioPort port;auto spec=palmetto_scene_spec();spec.own_radio=catalog;const auto roles=*resolve_roles(spec);
     CHECK(port.start(&h.api,spec,roles));KeyboardIntent keys{};keys.radio_next=true;
@@ -44,5 +68,5 @@ void test_mutating_fault_closes_and_stop_does_not_write(){
     const auto writes=h.writes;port.release_after_stop();CHECK(h.writes==writes);
 }
 }
-int main(){try{test_nonmutating_target_failure_retains_receiver();test_mutating_fault_closes_and_stop_does_not_write();}
-catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}std::cout<<"2 actual radio source port synthetic ownership cases passed (no audio)\n";}
+int main(){try{test_nonmutating_target_failure_retains_receiver();test_mutating_fault_closes_and_stop_does_not_write();test_pad_hover_no_tune_until_confirmation_and_off();}
+catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}std::cout<<"3 actual radio source port synthetic ownership cases passed (no audio)\n";}

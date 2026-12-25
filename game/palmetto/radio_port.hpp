@@ -77,6 +77,7 @@ public:
         if(keyboard.radio_off&&!command_result(host,controller_->tune(host,std::nullopt)))return;
         if(pad.radio_open)(void)controller_->open_selector();
         if(pad.radio_off&&controller_->selector_open())(void)controller_->hover(std::nullopt);
+        else if(pad.radio_off&&!command_result(host,controller_->tune(host,std::nullopt)))return;
         else if(controller_->selector_open()&&magnitude(pad.look)>0.4F){
             const auto n=controller_->station_count();
             if(n){constexpr float pi=3.14159265358979323846F;const auto angle=std::atan2(pad.look.z,pad.look.x)+pi;

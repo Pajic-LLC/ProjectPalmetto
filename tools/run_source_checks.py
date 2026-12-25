@@ -12,7 +12,9 @@ import tempfile
 
 # Immutable public development-header test receipt; not a stable engine lock.
 # A different header requires an explicit reviewed compatibility run.
-EXPECTED_HEADER_BLOB = "815a522967a0052dca062d886ad43bc7020f4411"
+LEGACY_HEADER_BLOB = "815a522967a0052dca062d886ad43bc7020f4411"
+SHARED_GAMEPAD_HEADER_BLOB = "1c589a98d4ebd19a1415103492d3f1110cb14f78"
+EXPECTED_HEADER_BLOBS = {LEGACY_HEADER_BLOB, SHARED_GAMEPAD_HEADER_BLOB}
 ROOT = Path(__file__).resolve().parent.parent
 CPP_CASES = (
     (("tests/prototype_tests.cpp",), "c++20", False),
@@ -40,6 +42,22 @@ def run(command: list[str], label: str) -> bool:
         return False
 
 
+def check_gamepad_marker(binary: Path, expected: bool) -> bool:
+    # The actual compiled exported symbol is what the native host probes; an
+    # external provider must not also instantiate the host-owned device poller.
+    nm = shutil.which("nm")
+    if nm is None:
+        print("native gamepad opt-in symbol verification tool unavailable", file=sys.stderr)
+        return False
+    result = subprocess.run([nm, "-g", str(binary)], capture_output=True, text=True, check=False)
+    count = sum(line.split()[-1].lstrip("_") == "vice_enable_gamepad_v1"
+                for line in result.stdout.splitlines() if line.split())
+    if result.returncode or count != int(expected):
+        print("native gamepad opt-in symbol mismatch", file=sys.stderr)
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run portable, source-only checks.")
     parser.add_argument("--vice-include", required=True, type=Path,
@@ -63,10 +81,11 @@ def main() -> int:
     except OSError:
         print("Exact external SDK header unavailable; not tested.", file=sys.stderr)
         return 2
-    if blob != EXPECTED_HEADER_BLOB:
+    if blob not in EXPECTED_HEADER_BLOBS:
         print("SDK header differs from this reviewed development fixture; not tested.",
               file=sys.stderr)
         return 2
+    shared_gamepad = blob == SHARED_GAMEPAD_HEADER_BLOB
     print("Exact development SDK header matched (not a validated engine lock).", flush=True)
     if not run([sys.executable, "-B", "-c",
                 "import sys; sys.path.insert(0, 'tools/local_scene'); "
@@ -92,11 +111,15 @@ def main() -> int:
                        "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Igame"]
             if needs_sdk:
                 command += ["-I", str(include)]
+            if shared_gamepad and "tests/module_entry_tests.cpp" in sources:
+                command += ["-DPALMETTO_TEST_SHARED_GAMEPAD"]
             command += [*sources, "-o", str(binary)]
             label = " + ".join(sources)
             if not run(command, f"Compile {label}"):
                 return 1
             if not run([str(binary)], f"Run {label}"):
+                return 1
+            if shared_gamepad and "tests/module_entry_tests.cpp" in sources and not check_gamepad_marker(binary, True):
                 return 1
         # Actual exported module entry bytes, separately bound only to the
         # explicit synthetic commerce catalogue. Do not alter normal bindings.
@@ -113,6 +136,26 @@ def main() -> int:
             return 1
         if not run([str(commerce)], "Run synthetic authored commerce entry"):
             return 1
+        if shared_gamepad:
+            if not check_gamepad_marker(commerce, False):
+                return 1
+            # The exact same exported module + synthetic authored roles, but
+            # no external provider header in its include search. Its X route
+            # must use the genuine optional HostApi callback instead.
+            native_stage = Path(directory) / "shared-native-commerce-entry"
+            native_stage.mkdir()
+            shutil.copyfile(ROOT / "game/game.cpp", native_stage / "game.cpp")
+            shutil.copyfile(ROOT / "tests/fixtures/commerce/scene_bindings.hpp", native_stage / "scene_bindings.hpp")
+            native_commerce = Path(directory) / "shared-native-commerce"
+            command = [compiler, "-std=c++23", "-O2", "-DNDEBUG", "-UNDEBUG", "-Wall", "-Wextra",
+                       "-Wpedantic", "-Werror", "-DPALMETTO_TEST_SHARED_GAMEPAD", "-Igame", "-I", str(include),
+                       str(native_stage / "game.cpp"), "tests/commerce_module_tests.cpp", "-o", str(native_commerce)]
+            if not run(command, "Compile shared native authored commerce entry"):
+                return 1
+            if not run([str(native_commerce)], "Run shared native authored commerce entry"):
+                return 1
+            if not check_gamepad_marker(native_commerce, True):
+                return 1
         # Standalone and joined virtual transaction/accessory checks keep assert enabled.
         for index, source in enumerate(("tests/red_roo_tests.cpp", "tests/red_roo_context_integration_tests.cpp", "tests/pinna_pods_tests.cpp")):
             binary = Path(directory) / f"game-assert-fixture-{index}"
