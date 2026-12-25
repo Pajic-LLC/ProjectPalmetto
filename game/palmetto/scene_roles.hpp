@@ -1,6 +1,7 @@
 #pragma once
 #include "vice_bridge.hpp"
 #include "context_controls.hpp"
+#include "interaction_window.hpp"
 #include <span>
 #include <string_view>
 #include <array>
@@ -23,7 +24,7 @@ inline std::optional<sdk::EntityId> parse_uuid(std::string_view text) noexcept {
 struct RadioCueSpec {std::string_view entity,title,creator;};
 struct RadioStationSpec {std::string_view output,label;std::span<const RadioCueSpec> cues;std::uint64_t initial_phase=0;};
 struct CapsuleGeometry {float height=0,radius=0;};
-struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};};
+struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};InteractionWindow window{};};
 inline bool valid_capsule(CapsuleGeometry capsule) noexcept {
     return std::isfinite(capsule.height)&&std::isfinite(capsule.radius)&&capsule.radius>0&&capsule.height>2*capsule.radius&&capsule.height<=20;
 }
@@ -67,7 +68,7 @@ inline std::optional<SceneRoles> resolve_roles(const SceneSpec& spec) noexcept {
        !std::isfinite(spec.exit_drop)||spec.exit_drop<0||!std::isfinite(spec.actor_eye_height)||spec.actor_eye_height<=0||!std::isfinite(spec.model_forward_yaw_offset)||std::abs(spec.model_forward_yaw_offset)>3.141593F)return std::nullopt;
     if(spec.inspected_timing&&!valid(*spec.inspected_timing))return std::nullopt;
     if(spec.disable_interactions&&spec.interaction)return std::nullopt;
-    if(spec.interaction&&(!spec.interaction->reviewed_geometry||!std::isfinite(spec.interaction->radius)||
+    if(spec.interaction&&(!spec.interaction->reviewed_geometry||!valid_interaction_window(spec.interaction->window,spec.interaction->radius,spec.interaction->vertical)||!std::isfinite(spec.interaction->radius)||
         !std::isfinite(spec.interaction->vertical)||spec.interaction->radius<=0||spec.interaction->radius>9||
         spec.interaction->vertical<=0||spec.interaction->vertical>5||!valid_capsule(spec.interaction->actor)))return std::nullopt;
     if(spec.interaction)for(unsigned n=0;n<spec.npcs.size();++n){const auto shape=spec.interaction->npcs[n];
