@@ -103,7 +103,12 @@ to fetch dependencies, using CMake disconnected mode and exact clean canonical
 Git checkouts under `--deps-root` (`joltphysics-src`, `miniaudio-src`,
 `stb-src`, `cgltf-src`). If a future reviewed VICE baseline changes dependencies,
 update this fixed contract explicitly. Actual engine FetchContent declarations
-are checked and hashed before/after the run. There is no host gate bypass. It checks exact source commits/trees and original
+are checked and hashed before/after the run. The VICE cgltf declaration
+`bbeb5b0b070ddacddac6852fb72143eb68454937` is an annotated Git tag object,
+not a checkout revision. The exact object type and peel to official cgltf
+commit `360db1a95480fe102ae9c69b27c5d101167ff5ba` are checked; the actual
+clean HEAD must match that commit. Both identities are recorded in the
+receipt. There is no host gate bypass. It checks exact source commits/trees and original
 stage + injected *test-only* source SHA-256 before/after, actual CMake/compile/
 link/cook return codes, binary/module/cooker/world hashes, five observed trace
 hashes and strict semantics. The run's original private artifacts and logs

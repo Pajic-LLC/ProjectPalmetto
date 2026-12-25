@@ -12,8 +12,13 @@ DEPS=(
     ("JOLTPHYSICS","joltphysics-src","jrouwe/JoltPhysics","e77f175595e64cb44218cc9d9d56fc365ad0e36a"),
     ("MINIAUDIO","miniaudio-src","mackron/miniaudio","f40cf03f80cdb7e741d43e53b7e706e8c1394bcf"),
     ("STB","stb-src","nothings/stb","6b5799bae8a1fe3792691ef4b72ae26434c3e799"),
-    ("CGLTF","cgltf-src","jkuhlmann/cgltf","bbeb5b0b070ddacddac6852fb72143eb68454937"),
+    ("CGLTF","cgltf-src","jkuhlmann/cgltf","360db1a95480fe102ae9c69b27c5d101167ff5ba"),
 )
+# cgltf is declared as an annotated tag object SHA, not a commit. Its
+# official peeled commit is the immutable checkout identity above. Preserve
+# both identities; never accept an arbitrary local tag or replacement revision.
+DECLARED_TAGS={"JOLTPHYSICS":"v5.6.0","CGLTF":"bbeb5b0b070ddacddac6852fb72143eb68454937"}
+ANNOTATED_TAGS={"CGLTF":DECLARED_TAGS["CGLTF"]}
 DEP_DECLARATIONS={
     "JOLTPHYSICS":"engine/rigid_body/CMakeLists.txt",
     "MINIAUDIO":"engine/presentation/CMakeLists.txt",
@@ -50,17 +55,25 @@ def verify_dependency_declarations(engine):
         block=matches[0]
         repo=re.findall(r'\bGIT_REPOSITORY\s+"?([^"\s)]+)',block)
         tag=re.findall(r'\bGIT_TAG\s+"?([^"\s)]+)',block)
-        expected="v5.6.0" if key=="JOLTPHYSICS" else commit
+        expected=DECLARED_TAGS.get(key,commit)
         need(len(repo)==1 and repo[0].rstrip("/").removesuffix(".git")=="https://github.com/"+origin
              and tag==[expected],"dependency identity changed; review required")
         result[DEP_DECLARATIONS[key]]=sha(path)
     return result
+def exact_annotated_tag(location,tag,commit):
+    need(re.fullmatch(r"[0-9a-f]{40}",tag) and tag!="0"*40,"full exact annotated tag object required")
+    need(git(location,"cat-file","-t",tag)=="tag","declared annotated tag object type mismatch")
+    need(git(location,"rev-parse","--verify",tag+"^{commit}")==commit,"declared annotated tag peel mismatch")
+    return tag
 def dependency_sources(root):
     result={}
     for key,folder,origin,commit in DEPS:
         location=(root/folder).resolve(strict=True)
         need(location.is_relative_to(root),"dependency source escapes explicit root")
-        result[key]={"path":location,"identity":exact_repo(location,commit,origin)}
+        identity=exact_repo(location,commit,origin)
+        if key in ANNOTATED_TAGS:
+            identity["declared_tag_object"]=exact_annotated_tag(location,ANNOTATED_TAGS[key],commit)
+        result[key]={"path":location,"identity":identity}
     return result
 def stage_digest(root):
     output={}
