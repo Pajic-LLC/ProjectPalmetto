@@ -3,6 +3,8 @@
 #include "context_controls.hpp"
 #include "interaction_window.hpp"
 #include "commerce_spec.hpp"
+#include "radio_display.hpp"
+#include "local_radio_provider.hpp"
 #include <span>
 #include <string_view>
 #include <array>
@@ -46,6 +48,9 @@ struct SceneSpec {
     float mount_reach=0,exit_speed=0,exit_drop=0,actor_eye_height=0,model_forward_yaw_offset=0;
     std::optional<StrikeParameters> inspected_timing;
     CommerceSpec commerce{}; // explicit game-owned optional role catalogue
+    std::span<const radio_display::Selection> radio_wheel_slots{}; // exact optional sparse positions
+    radio_display::Observer radio_observer=nullptr;
+    radio_display::LocalRadioSpec local_radio{};
 };
 struct SceneRoles {
     sdk::EntityId project{},environment{},spawn{},actor{},camera{},vehicle{},radio_probe{};
@@ -80,7 +85,7 @@ inline std::optional<SceneRoles> resolve_roles(const SceneSpec& spec) noexcept {
 }
 inline bool exact_neutral_fixture(const SceneSpec& s) noexcept {
     return s.neutral_fixture&&!s.disable_interactions&&!s.reviewed_rig_geometry&&!s.reviewed_static_charge_pair&&!s.interaction&&s.cooked_rig.empty()&&!s.inspected_timing&&
-        s.own_radio.empty()&&s.existing_radio_probe.empty()&&s.require_fresh_spawn&&
+        s.own_radio.empty()&&!s.local_radio.present()&&s.radio_wheel_slots.empty()&&!s.radio_observer&&s.existing_radio_probe.empty()&&s.require_fresh_spawn&&
         s.project=="a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d"&&s.environment=="209a209f-3796-5790-9afc-7861030106e1"&&
         s.spawn=="957dbcc9-1c9a-5ed4-8c43-3f3f370b854e"&&s.actor=="01e897f3-5206-5707-b6e6-c01b5f54ad8c"&&
         s.camera=="67ce813c-4e59-58e1-a058-ef7ba68e0086"&&s.vehicle=="68614905-9e75-5be5-b366-1275686b8409"&&
