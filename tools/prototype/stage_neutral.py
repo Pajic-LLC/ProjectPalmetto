@@ -7,7 +7,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = uuid.UUID('a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d')
 PAD_BLOB = '7ec1ba94bba3e5719e950addb23da88416e58d47'
 SOURCE_FILES = ('game/game.cpp','game/scene_bindings.hpp','game/palmetto/locomotion.hpp','game/palmetto/arcade_reactions.hpp',
-    'game/palmetto/context_controls.hpp','game/palmetto/rig_profile.hpp','game/palmetto/vice_bridge.hpp','game/palmetto/scene_roles.hpp',
+    'game/palmetto/context_controls.hpp','game/palmetto/rig_profile.hpp','game/palmetto/vice_bridge.hpp','game/palmetto/scene_roles.hpp','game/palmetto/interaction_window.hpp',
     'game/palmetto/native_input.hpp','game/palmetto/radio_port.hpp','game/palmetto/runtime_module.hpp')
 
 def uid(role): return str(uuid.uuid5(PROJECT, role))

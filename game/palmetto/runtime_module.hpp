@@ -74,14 +74,16 @@ class RuntimeModule {
         if(a.attached){if(vice_bridge::equal(a.carrier,ids_->vehicle))(void)c.control_vehicle(a.carrier,0,0,1);}
         else (void)c.control_character(ids_->actor,{},0);
     }
+    static void neutral_owned_dummy(sdk::Context& c,sdk::EntityId id) noexcept {
+        sdk::CharacterAttachmentSnapshot attached{};
+        if(c.read_character_attachment(id,attached)==sdk::Result::success&&attached.size>=sizeof(attached)&&attached.attached==0)
+            (void)c.control_character(id,{},0);
+    }
     void cancel(const sdk::HostApi* host,sdk::Context& c) noexcept {
         if(session_){session_->cancel_input();}
         keyboard_.reset(window_focus_);(void)pad_.step({},false,false,false);prior_pad_=false;
         neutral(c);
-        if(ids_)for(auto id:ids_->npcs)if(vice_bridge::present(id)){
-            sdk::CharacterAttachmentSnapshot attachment{};
-            if(c.read_character_attachment(id,attachment)==sdk::Result::success&&attachment.size>=sizeof(attachment)&&!attachment.attached)(void)c.control_character(id,{},0);
-        }
+        if(ids_&&interactions_enabled_)for(auto id:ids_->npcs)if(vice_bridge::present(id))neutral_owned_dummy(c,id);
         radio_.cancel(host);
     }
     vice_bridge::VehicleBinding vehicle_binding() const noexcept {return {ids_->vehicle,spec_.seat_anchor,spec_.exit_anchor,spec_.mount_reach,spec_.exit_speed,spec_.exit_drop};}
@@ -209,15 +211,38 @@ public:
 
         std::array<std::optional<sdk::EntitySnapshot>,8> actual_npc{};
         for(unsigned n=0;n<npc_.size();++n)if(npc_[n]){
-            (void)npc_[n]->step();sdk::EntitySnapshot e{};if(!interactions_now||!read_spatial(c,ids_->npcs[n],e)||e.region!=actor.region)continue;
-            if(spec_.interaction){sdk::CharacterSnapshot observed{};if(c.read_character(ids_->npcs[n],observed)!=sdk::Result::success||!matches_capsule(observed,spec_.interaction->npcs[n]))continue;}
+            (void)npc_[n]->step();sdk::EntitySnapshot e{};
+            if(!interactions_now||!read_spatial(c,ids_->npcs[n],e)||e.region!=actor.region){
+                // Lost current calibration/spatial evidence cannot leave a
+                // prior comic movement request active. Never control dummies
+                // in the explicit movement-only stage or a mounted dummy.
+                if(interactions_enabled_)neutral_owned_dummy(c,ids_->npcs[n]);
+                continue;
+            }
+            if(spec_.interaction){
+                sdk::CharacterSnapshot observed{};sdk::CharacterAttachmentSnapshot attached{};
+                // Do not retain a prior reaction movement request when a
+                // currently owned unattached game dummy loses valid support.
+                if(c.read_character_attachment(ids_->npcs[n],attached)!=sdk::Result::success||
+                   attached.size<sizeof(attached)||attached.attached!=0)continue;
+                if(c.read_character(ids_->npcs[n],observed)!=sdk::Result::success||!matches_capsule(observed,spec_.interaction->npcs[n])||
+                   observed.ground_state!=sdk::CharacterGroundState::grounded){
+                    (void)c.control_character(ids_->npcs[n],{},0);continue;
+                }
+            }
             actual_npc[n]=e;
             const Planar relative{static_cast<float>(e.position[0]-actor.position[0]),static_cast<float>(e.position[2]-actor.position[2])};
             const bool visible=line_of_sight(c,actor,e);
             candidates[n]={n+1,relative,true,visible};
-            // Fictional reviewed interaction envelope for real stage, otherwise
-            // exact neutral-only synthetic bubble; never physical hit detection.
-            overlaps[n]={n+1,visible&&magnitude(relative)<=interaction_radius_&&std::abs(e.position[1]-actor.position[1])<interaction_vertical_,npc_[n]->accepts_reaction()};
+            // Fictional visual calibration of exact authored neutral dummy
+            // geometry, otherwise exact neutral-only synthetic bubble.
+            // No physical mesh-hit/contact claim; use current model-facing
+            // readback, not camera assist or a request that hasn't been applied.
+            const bool overlapping=spec_.interaction?
+                actual_game_dummy_window(actor,e,spec_.interaction->window,interaction_radius_,interaction_vertical_,
+                    spec_.model_forward_yaw_offset,visible,settled(obs.game)):
+                visible&&magnitude(relative)<=interaction_radius_&&std::abs(e.position[1]-actor.position[1])<interaction_vertical_;
+            overlaps[n]={n+1,overlapping,npc_[n]->accepts_reaction()};
         }
         auto out=session_->step(actions,obs.game,view_forward(yaw_),candidates,overlaps);
         if(out.focus.target){const auto target_yaw=std::atan2(out.focus.relative.x,out.focus.relative.z);yaw_=wrap_angle(yaw_+std::clamp(wrap_angle(target_yaw-yaw_),-0.04F,0.04F));}
