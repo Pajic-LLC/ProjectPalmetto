@@ -63,6 +63,16 @@ class Runner(unittest.TestCase):
         with patch.object(n,"git",side_effect=["https://github.com/jkuhlmann/cgltf.git",n.ANNOTATED_TAGS["CGLTF"]]):
             with self.assertRaisesRegex(n.Blocked,"wrong exact source revision"):
                 n.exact_repo(Path("."),commit,"jkuhlmann/cgltf")
+    def test_explicit_root_alias_is_canonicalized(self):
+        with tempfile.TemporaryDirectory() as d:
+            parent=Path(d)
+            root=parent/"deps";root.mkdir()
+            for _,folder,_,_ in n.DEPS:(root/folder).mkdir()
+            alias=parent/"alias";alias.symlink_to(root)
+            with patch.object(n,"exact_repo",side_effect=lambda path,commit,origin:{"revision":commit,"tree":"f"*40}), \
+                 patch.object(n,"git",side_effect=["tag",dict((key,rev) for key,_,_,rev in n.DEPS)["CGLTF"]]):
+                result=n.dependency_sources(alias)
+                self.assertTrue(all(v["path"].is_relative_to(root.resolve()) for v in result.values()))
     def test_dependency_root_escape(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"deps";root.mkdir()
