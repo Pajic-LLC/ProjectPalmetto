@@ -95,7 +95,7 @@ enum class ControlOwner : std::uint8_t { none, character, vehicle };
 enum class MountIntent : std::uint8_t { none, enter, exit };
 enum class MotionCue : std::uint8_t {
     unavailable, idle, gather, takeoff, ascending, descending, landing, tail_brace, seated,
-    kick_windup, kick_accent, kick_recover
+    kick_windup, kick_accent, kick_recover, kick_charge, box_windup, box_accent, box_recover
 };
 struct Parameters {
     float cruise_speed=6.0F, sprint_speed=9.0F;
@@ -141,6 +141,7 @@ public:
         if(!valid(p))throw std::invalid_argument("invalid Palmetto movement tuning");
     }
     const Parameters& parameters() const noexcept {return p_;}
+    void suspend() noexcept {clear_foot();previous_valid_=previous_attached_=false;}
     // Call once per authoritative fixed tick. The next observation, not the
     // returned intent, decides whether a jump/attachment succeeded.
     MovementIntent step(InputFrame input,const CharacterObservation& observed) noexcept {

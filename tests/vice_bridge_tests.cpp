@@ -13,7 +13,9 @@ struct FakeHost {
     sdk::CharacterSnapshot character{};sdk::CharacterAttachmentSnapshot attachment{};sdk::AnimationSnapshot anim{};
     sdk::Result character_read=sdk::Result::success,attachment_read=sdk::Result::success,first_command=sdk::Result::success,
       attach_result=sdk::Result::blocked,detach_result=sdk::Result::blocked,neutral_result=sdk::Result::success;
-    bool valid_vehicle=true,animation_available=true,radio_available=true;
+    bool valid_vehicle=true,animation_available=true,radio_available=true,radio_malformed=false;
+    std::uint32_t vehicle_size=sizeof(sdk::VehicleSnapshot);
+    unsigned mix_calls=0;float mix_weight=0,mix_rate=1;
     unsigned char_calls=0,attach_calls=0,detach_calls=0,drive_calls=0,animation_calls=0,restarts=0,camera_calls=0,lens_calls=0,radio_calls=0;
     std::array<float,4> jumps{};sdk::Vector3 last_horizontal{};
     FakeHost(){
@@ -28,7 +30,7 @@ struct FakeHost {
             f.last_horizontal=h;return f.char_calls++==0?f.first_command:sdk::Result::success;};
         api.read_vehicle=[](void* p,sdk::EntityId id,sdk::VehicleSnapshot* out) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!f.valid_vehicle||!bridge::equal(id,entity(2)))return sdk::Result::no_vehicle;
-            *out={};return sdk::Result::success;};
+            *out={};out->size=f.vehicle_size;return sdk::Result::success;};
         api.attach_character=[](void* p,sdk::EntityId id,sdk::EntityId vehicle,sdk::Vector3,float) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(1))||!bridge::equal(vehicle,entity(2)))return sdk::Result::not_found;
             ++f.attach_calls;return f.attach_result;};
@@ -42,13 +44,16 @@ struct FakeHost {
         api.control_animation=[](void* p,sdk::EntityId id,std::uint32_t clip,float rate,std::uint32_t playing,std::uint32_t loop,std::uint32_t restart) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(1)))return sdk::Result::not_found;
             ++f.animation_calls;f.restarts+=restart;f.anim.clip=clip;f.anim.rate=rate;f.anim.playing=playing;f.anim.looping=loop;return sdk::Result::success;};
+        api.control_animation_mix=[](void* p,sdk::EntityId id,std::uint32_t low,std::uint32_t full,float weight,float rate) noexcept {
+            auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(1))||low!=8||full!=9)return sdk::Result::invalid_argument;
+            ++f.mix_calls;f.mix_weight=weight;f.mix_rate=rate;return sdk::Result::success;};
         api.set_camera_pose=[](void* p,sdk::EntityId id,const sdk::CameraPose*) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(3)))return sdk::Result::no_camera;++f.camera_calls;return sdk::Result::success;};
         api.set_camera_lens=[](void* p,sdk::EntityId id,const sdk::CameraLens*) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(3)))return sdk::Result::no_camera;++f.lens_calls;return sdk::Result::success;};
         api.read_audio_program=[](void* p,sdk::EntityId id,sdk::AudioProgramSnapshot* out) noexcept {
             auto& f=*static_cast<FakeHost*>(p);++f.radio_calls;if(!f.radio_available||!bridge::equal(id,entity(4)))return sdk::Result::no_audio;
-            out->cue_count=2;out->program_frame=44;return sdk::Result::success;};
+            out->cue_count=2;out->program_frame=44;out->cycle_frames=f.radio_malformed?0:100;return sdk::Result::success;};
     }
     void mount(){attachment.attached=1;attachment.carrier=entity(2);character.ground_state=sdk::CharacterGroundState::unsupported;}
 };
@@ -61,7 +66,10 @@ void test_actual_header_observation(){
     CHECK(obs.game.measured_velocity.x==1&&obs.game.measured_velocity.z==3&&obs.game.vertical_velocity==-0.2F);
     f.character.ground_state=sdk::CharacterGroundState::steep_ground;obs=bridge::observe(ctx,entity(1),false);CHECK(obs.game.support==Support::steep);
     f.attachment_read=sdk::Result::unavailable;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
-    f.attachment_read=sdk::Result::success;f.mount();f.valid_vehicle=false;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
+    f.attachment_read=sdk::Result::success;f.character.size=0;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
+    f.character.size=sizeof(sdk::CharacterSnapshot);f.attachment.size=0;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
+    f.attachment.size=sizeof(sdk::CharacterAttachmentSnapshot);f.mount();f.vehicle_size=0;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
+    f.vehicle_size=sizeof(sdk::VehicleSnapshot);f.valid_vehicle=false;CHECK(!bridge::observe(ctx,entity(1),true).game.available);
 }
 void test_not_grounded_only_movement_retry(){
     FakeHost f;sdk::Context ctx(&f.api);auto obs=bridge::observe(ctx,entity(1),false);Locomotion c;
@@ -100,6 +108,7 @@ void test_animation_not_restarted_each_tick(){
     a=router.apply(ctx,obs,MotionCue::landing,{true,7,1,false});CHECK(!a.attempted&&f.animation_calls==1);
     a=router.apply(ctx,obs,MotionCue::gather,{true,8,1,true});CHECK(a.attempted&&f.restarts==2);
     a=router.apply(ctx,obs,MotionCue::gather,{});CHECK(!a.attempted&&f.animation_calls==2);
+    f.anim.size=0;a=router.apply(ctx,obs,MotionCue::gather,{true,8,1,true});CHECK(!a.attempted);f.anim.size=sizeof(sdk::AnimationSnapshot);
     f.animation_available=false;a=router.apply(ctx,obs,MotionCue::gather,{true,8,1,true});CHECK(!a.attempted);
 }
 void test_authored_hop_clip_continuity(){
@@ -110,6 +119,14 @@ void test_authored_hop_clip_continuity(){
     CHECK(!router.apply(ctx,obs,MotionCue::descending,hop).attempted);
     CHECK(!router.apply(ctx,obs,MotionCue::landing,hop).attempted&&f.restarts==1);
     hop.playback_instance=2;CHECK(router.apply(ctx,obs,MotionCue::takeoff,hop).attempted&&f.restarts==2);
+}
+void test_verified_static_mix_only(){
+    FakeHost f;sdk::Context ctx(&f.api);auto obs=bridge::observe(ctx,entity(1),false);bridge::AnimationRouter router;
+    CHECK(!router.apply_charge_mix(ctx,obs,{false,8,9},0.5F).attempted);
+    CHECK(!router.apply_charge_mix(ctx,obs,{true,8,9},1.2F).attempted);
+    for(float fraction:{0.0F,0.5F,1.0F}){auto r=router.apply_charge_mix(ctx,obs,{true,8,9},fraction);CHECK(r.attempted&&r.result==sdk::Result::success&&f.mix_weight==fraction&&f.mix_rate==0);}
+    CHECK(f.mix_calls==3&&f.restarts==0);
+    CHECK(router.apply(ctx,obs,MotionCue::kick_windup,{true,10,1,false,2,1}).attempted&&f.restarts==1);
 }
 void test_camera_uses_only_matching_real_rig(){
     FakeHost f;sdk::Context ctx(&f.api);auto obs=bridge::observe(ctx,entity(1),false);Locomotion c;
@@ -123,13 +140,14 @@ void test_camera_uses_only_matching_real_rig(){
 void test_radio_program_optional_read_only(){
     FakeHost f;sdk::Context ctx(&f.api);auto r=bridge::observe_existing_radio(ctx,entity(4));
     CHECK(r.available&&r.program.cue_count==2&&r.program.program_frame==44&&f.radio_calls==1);
+    f.radio_malformed=true;CHECK(!bridge::observe_existing_radio(ctx,entity(4)).available);
     f.radio_available=false;CHECK(!bridge::observe_existing_radio(ctx,entity(4)).available);
     f.api.size=static_cast<std::uint32_t>(offsetof(sdk::HostApi,read_audio_program));
-    CHECK(!bridge::observe_existing_radio(ctx,entity(4)).available&&f.radio_calls==2);
+    CHECK(!bridge::observe_existing_radio(ctx,entity(4)).available&&f.radio_calls==3);
 }
 int main(){
     const std::array tests={test_actual_header_observation,test_not_grounded_only_movement_retry,test_attachment_receipt_no_optimistic_state,
-        test_absent_sdk_and_bad_binding,test_animation_not_restarted_each_tick,test_authored_hop_clip_continuity,test_camera_uses_only_matching_real_rig,test_radio_program_optional_read_only};
+        test_absent_sdk_and_bad_binding,test_animation_not_restarted_each_tick,test_authored_hop_clip_continuity,test_verified_static_mix_only,test_camera_uses_only_matching_real_rig,test_radio_program_optional_read_only};
     unsigned count=0;for(auto test:tests){try{test();++count;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<count<<" VICE SDK bridge mock cases passed (actual header, synthetic host, no engine/scene execution)\n";
 }

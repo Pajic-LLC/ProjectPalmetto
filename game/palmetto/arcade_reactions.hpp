@@ -12,7 +12,8 @@ using NpcId=std::uint32_t;
 struct NpcOverlap { NpcId id=0; bool overlapping=false, accepts_reaction=false; };
 using NpcOverlaps=std::array<NpcOverlap,8>;
 enum class KickPhase : std::uint8_t { idle, windup, accent, recovery };
-struct ReactionEvent { std::uint64_t sequence=0; NpcId target=0; };
+enum class ReactionStyle : std::uint8_t { punch_stagger, kick_soft, kick_comic_recoil };
+struct ReactionEvent { std::uint64_t sequence=0; NpcId target=0; ReactionStyle style=ReactionStyle::punch_stagger; float strength=0; unsigned combo=1; };
 struct KickIntent {
     KickPhase phase=KickPhase::idle;
     bool lock_motion=false;
@@ -64,7 +65,7 @@ public:
                 }
                 ++sequence_;
                 KickIntent out{phase_,true,std::nullopt};
-                if(selected)out.reaction=ReactionEvent{sequence_,selected};
+                if(selected)out.reaction=ReactionEvent{sequence_,selected,ReactionStyle::kick_soft,0,1};
                 return out;
             }
         }else if(phase_==KickPhase::accent){
@@ -73,29 +74,38 @@ public:
         return {phase_,phase_!=KickPhase::idle,std::nullopt};
     }
 };
-enum class NpcReactionPhase : std::uint8_t { normal, stagger, flee, recover };
+enum class NpcReactionPhase : std::uint8_t { normal, stagger, flee, recover, comic_recoil };
 class NpcReaction {
     NpcId id_;
     NpcReactionPhase phase_=NpcReactionPhase::normal;
     unsigned remaining_=0;
     std::uint64_t last_sequence_=0;
+    float strength_=0;
+    unsigned last_combo_=0;ReactionStyle last_style_=ReactionStyle::punch_stagger;
 public:
     explicit NpcReaction(NpcId id) : id_(id) {if(!id)throw std::invalid_argument("null NPC identity");}
-    bool accepts_reaction() const noexcept { return phase_==NpcReactionPhase::normal; }
+    bool accepts_reaction() const noexcept { return phase_==NpcReactionPhase::normal||
+        (phase_==NpcReactionPhase::stagger&&last_style_==ReactionStyle::punch_stagger&&last_combo_<3&&remaining_<=10); }
     NpcReactionPhase phase() const noexcept {return phase_;}
+    float reaction_strength() const noexcept {return strength_;}
     bool apply(ReactionEvent event) noexcept {
-        if(event.target!=id_||event.sequence<=last_sequence_)return false;
+        if(event.target!=id_||event.sequence<=last_sequence_||!std::isfinite(event.strength)||event.strength<0||event.strength>1||
+           (event.style!=ReactionStyle::punch_stagger&&event.style!=ReactionStyle::kick_soft&&event.style!=ReactionStyle::kick_comic_recoil))return false;
         last_sequence_=event.sequence;
         if(!accepts_reaction())return false;
-        phase_=NpcReactionPhase::stagger;remaining_=18;return true;
+        if(phase_!=NpcReactionPhase::normal&&(event.style!=ReactionStyle::punch_stagger||event.combo!=last_combo_+1||event.combo>3))return false;
+        last_style_=event.style;last_combo_=event.combo;
+        strength_=event.strength;phase_=event.style==ReactionStyle::kick_comic_recoil?NpcReactionPhase::comic_recoil:NpcReactionPhase::stagger;
+        remaining_=18;return true;
     }
     NpcReactionPhase step() noexcept {
         if(phase_==NpcReactionPhase::normal)return phase_;
         if(--remaining_!=0)return phase_;
         switch(phase_){
+            case NpcReactionPhase::comic_recoil:
             case NpcReactionPhase::stagger:phase_=NpcReactionPhase::flee;remaining_=120;break;
             case NpcReactionPhase::flee:phase_=NpcReactionPhase::recover;remaining_=24;break;
-            case NpcReactionPhase::recover:phase_=NpcReactionPhase::normal;break;
+            case NpcReactionPhase::recover:phase_=NpcReactionPhase::normal;strength_=0;last_combo_=0;break;
             case NpcReactionPhase::normal:break;
         }
         return phase_;

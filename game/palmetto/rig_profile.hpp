@@ -8,21 +8,25 @@ namespace palmetto {
 // Only metadata actually verified from the external cooked rig may populate
 // this map. Source glTF order is not a cooked index. No clips/assets are bundled.
 struct NamedClip {std::string_view name;std::uint32_t index=0;double duration_seconds=0;};
+struct ChargeBlendBinding {bool configured=false;std::uint32_t low=0,full=0;};
 struct ClipBinding {
     bool configured=false;std::uint32_t clip=0;float rate=1;bool looping=false;
     std::uint32_t continuity_group=0;std::uint64_t playback_instance=0;
 };
 class CandidateRigProfile {
-    std::uint32_t idle_=0,hop_=0,fast_hop_=0,brace_=0,kick_=0;
+    std::uint32_t idle_=0,hop_=0,fast_hop_=0,brace_=0,kick_=0,box_=0;
     double kick_duration_=0;
+    std::optional<NamedClip> tap_,release_,quick_box_,anticipate_low_,anticipate_full_;
+    std::uint32_t selected_kick_=0;
     MotionCue previous_=MotionCue::unavailable;
-    std::uint64_t hop_instance_=0,kick_instance_=0;
+    std::uint64_t hop_instance_=0,kick_instance_=0,box_instance_=0;
     bool fast_=false,hop_active_=false;
-    CandidateRigProfile(std::uint32_t idle,std::uint32_t hop,std::uint32_t fast,std::uint32_t brace,std::uint32_t kick,double kick_duration) noexcept
-        :idle_(idle),hop_(hop),fast_hop_(fast),brace_(brace),kick_(kick),kick_duration_(kick_duration){}
+    CandidateRigProfile(std::uint32_t idle,std::uint32_t hop,std::uint32_t fast,std::uint32_t brace,std::uint32_t kick,std::uint32_t box,double kick_duration) noexcept
+        :idle_(idle),hop_(hop),fast_hop_(fast),brace_(brace),kick_(kick),box_(box),kick_duration_(kick_duration){}
     static bool hopping(MotionCue c) noexcept {
         return c==MotionCue::takeoff||c==MotionCue::ascending||c==MotionCue::descending||c==MotionCue::landing;
     }
+    static bool boxing(MotionCue c) noexcept {return c==MotionCue::box_windup||c==MotionCue::box_accent||c==MotionCue::box_recover;}
     static bool kicking(MotionCue c) noexcept {
         return c==MotionCue::kick_windup||c==MotionCue::kick_accent||c==MotionCue::kick_recover;
     }
@@ -40,11 +44,24 @@ public:
             for(const auto& c:catalog)if(c.name==name)return c;
             return std::nullopt;
         };
-        const auto idle=get("Idle"),hop=get("Hop"),fast=get("Hop_Fast"),brace=get("Lean_Back"),kick=get("Tail_Kick");
-        if(!idle||!hop||!fast||!brace||!kick)return std::nullopt;
-        return CandidateRigProfile(idle->index,hop->index,fast->index,brace->index,kick->index,kick->duration_seconds);
+        const auto idle=get("Idle"),hop=get("Hop"),fast=get("Hop_Fast"),brace=get("Lean_Back"),kick=get("Tail_Kick"),box=get("Box");
+        if(!idle||!hop||!fast||!brace||!kick||!box)return std::nullopt;
+        CandidateRigProfile p(idle->index,hop->index,fast->index,brace->index,kick->index,box->index,kick->duration_seconds);
+        // Store only immutable numeric metadata for optional clips; discard names
+        // from callers whose catalog may have a short lifetime.
+        const auto optional_clip=[&](std::string_view name)->std::optional<NamedClip>{auto item=get(name);if(item)item->name={};return item;};
+        p.tap_=optional_clip("Tail_Kick_Tap");p.release_=optional_clip("Tail_Kick_Release");p.quick_box_=optional_clip("Box_Quick");
+        p.anticipate_low_=optional_clip("Tail_Kick_Anticipate_Low");p.anticipate_full_=optional_clip("Tail_Kick_Anticipate_Full");
+        return p;
     }
-    ClipBinding select(MotionCue cue,float gait_weight) noexcept {
+    // Actual static-pose evidence must come from the approved cooked rig's
+    // visual/authoring receipt. Matching names/durations alone are NOT proof.
+    ChargeBlendBinding charge_blend(bool reviewed_static_pose_pair) const noexcept {
+        if(!reviewed_static_pose_pair||!anticipate_low_||!anticipate_full_||
+           std::abs(anticipate_low_->duration_seconds-anticipate_full_->duration_seconds)>0.000001)return {};
+        return {true,anticipate_low_->index,anticipate_full_->index};
+    }
+    ClipBinding select(MotionCue cue,float gait_weight,float kick_strength=0) noexcept {
         const MotionCue before=previous_;previous_=cue;
         if(hopping(cue)){
             if(!hopping(before)||(before==MotionCue::landing&&cue==MotionCue::takeoff)){
@@ -57,9 +74,18 @@ public:
         }
         hop_active_=false;
         if(kicking(cue)){
-            if(!kicking(before))++kick_instance_;
-            return {true,kick_,1,false,2,kick_instance_};
+            if(!kicking(before)){
+                ++kick_instance_;
+                const auto& variant=kick_strength>=0.4F?release_:tap_;
+                selected_kick_=variant?variant->index:kick_;
+            }
+            return {true,selected_kick_,1,false,2,kick_instance_};
         }
+        if(boxing(cue)){
+            if(!boxing(before)||(before==MotionCue::box_recover&&cue==MotionCue::box_windup))++box_instance_;
+            return {true,quick_box_?quick_box_->index:box_,1,false,5,box_instance_};
+        }
+        if(cue==MotionCue::kick_charge)return {true,brace_,1,false,4,0};
         if(cue==MotionCue::idle||cue==MotionCue::gather)return {true,idle_,1,true,3,0};
         if(cue==MotionCue::tail_brace)return {true,brace_,1,false,4,0};
         // No verified seated/unavailable clip. Do not pretend there is one.

@@ -174,6 +174,17 @@ void test_cooked_clip_catalog_and_continuity(){
     auto ambiguous=clips;ambiguous[5].name="Idle";CHECK(!CandidateRigProfile::from_cooked_catalog(ambiguous));
     auto invalid=clips;invalid[1].duration_seconds=0;CHECK(!CandidateRigProfile::from_cooked_catalog(invalid));
 }
+void test_optional_static_charge_and_quick_variants(){
+    std::array<NamedClip,11> catalog={NamedClip{"Idle",3,3},NamedClip{"Hop",1,.6},NamedClip{"Hop_Fast",2,.45},NamedClip{"Lean_Back",9,3},NamedClip{"Tail_Kick",5,2.5},NamedClip{"Box",0,2.8},
+        NamedClip{"Tail_Kick_Anticipate_Low",32,.25},NamedClip{"Tail_Kick_Anticipate_Full",31,.25},NamedClip{"Tail_Kick_Tap",40,1.0},NamedClip{"Tail_Kick_Release",41,1.12},NamedClip{"Box_Quick",42,.74}};
+    auto p=CandidateRigProfile::from_cooked_catalog(catalog);CHECK(p&&!p->charge_blend(false).configured);
+    auto blend=p->charge_blend(true);CHECK(blend.configured&&blend.low==32&&blend.full==31);
+    auto clip=p->select(MotionCue::kick_windup,0,0);CHECK(clip.clip==40);const auto tap=clip.playback_instance;
+    clip=p->select(MotionCue::kick_accent,0,1);CHECK(clip.clip==40&&clip.playback_instance==tap);
+    (void)p->select(MotionCue::idle,0);clip=p->select(MotionCue::kick_windup,0,0.8F);CHECK(clip.clip==41);
+    (void)p->select(MotionCue::idle,0);clip=p->select(MotionCue::box_windup,0);CHECK(clip.clip==42);
+    catalog[7].duration_seconds=.5;p=CandidateRigProfile::from_cooked_catalog(catalog);CHECK(p&&!p->charge_blend(true).configured);
+}
 void test_configurable_comic_timing(){
     ArcadeKick kick({2,3,9});NpcOverlaps overlap{};overlap[0]={1,true,true};
     CHECK(kick.step(true,true,true,overlap).phase==KickPhase::windup);
@@ -204,7 +215,7 @@ int main(){
         test_manual_hop_no_false_takeoff_or_repeat,test_air_controls_no_air_jump,test_landing_and_buffered_hop,
         test_tail_brace_deceleration_and_invalid_support,test_camera_modes_and_focus,test_mount_engine_authority,test_mount_rejects_ineligible,
         test_loss_of_observation_and_focus,test_parameters,test_stylized_one_overlap_and_no_repeat,test_kick_cancels_and_mount_priority,
-        test_overlap_conflicts_and_no_target,test_cooked_clip_catalog_and_continuity,test_configurable_comic_timing,test_deterministic_replay};
+        test_overlap_conflicts_and_no_target,test_cooked_clip_catalog_and_continuity,test_optional_static_charge_and_quick_variants,test_configurable_comic_timing,test_deterministic_replay};
     unsigned count=0;for(auto test:tests){try{test();++count;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<count<<" prototype intent cases passed (no engine, scene or game execution)\n";
 }

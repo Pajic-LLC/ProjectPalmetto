@@ -172,3 +172,37 @@ require fresh neutral input; do not synthesize held controls.
   hardware, then package one private playtest; no live/public release yet.
 - Upstream any reusable engine defect with a neutral VICE regression fixture;
   keep game tuning, scene assets, narrative or unreleased content game-owned.
+
+## Contextual control and charge follow-up
+
+The game-owned `ContextSession` and `PadRouter` consume semantic device snapshots,
+not invented SDK controller events. Xbox labels: **LT** hold focus nearby visible
+eligible game NPC; **A** tap quick comic tail kick or hold/release charged kick
+while focused, ordinary hop outside focus; **B** one quick cartoon boxing accent
+and one buffered combo input; **Y** enter/exit vehicle, **View** change camera.
+Focus release, target/LOS loss, attachment, pause and device/focus loss cancel
+an unfinished charge/strike, without synthesizing a release. Holding after the
+bounded charge cap never repeats a contact. In a vehicle the existing drive and
+radio context owns the trigger/face buttons; D-pad-left opens radio selector,
+B cancels it, X selects Off, wheel release commits. These are semantic mappings
+for an actual native input adapter, not device verification. The SDK revision
+has keyboard/mouse events but no gamepad event ABI. The existing supported
+CRASHOUT native input poller offers semantic `south`, `cancel`, `north`, `view`,
+`lt`, `rt`, `hold`, `off`, stick axes and disconnection state; use one reviewed
+snapshot per game tick from the authorized external adapter, not another polling
+path or a copied proprietary source. Actual hardware verification remains.
+
+The charge fraction is a continuous 0..1 HUD/animation cue. Tap and charged
+pacing are distinct provisional game-unit profiles and must be synchronized to
+actual imported clip markers. Optional cooked `Tail_Kick_Tap`,
+`Tail_Kick_Release` and `Box_Quick` mappings take precedence over the existing
+candidate full clip names only if the actual external verified catalog includes
+them. `Tail_Kick_Anticipate_Low` and `Tail_Kick_Anticipate_Full` may drive real
+VICE `control_animation_mix` at rate zero with continuous charge fraction **only**
+when both actual cooked static poses and matched duration have independent
+visual/authoring verification. Otherwise the mix is unavailable, never a claim
+of a real held lean. Tap/charged and quick boxing marker timestamps remain
+external measured inputs; defaults are deliberately abstract synthetic timing.
+NPCs receive a single game overlap event per accent: punch stagger, lighter kick
+or stronger comic recoil (normalized game cue, no injury/physical damage model).
+No actual rig, device, camera HUD render, contact or audio is verified here.

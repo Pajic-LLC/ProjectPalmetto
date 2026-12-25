@@ -22,7 +22,7 @@ inline Observation observe(sdk::Context& context,sdk::EntityId actor,bool select
     Observation out{};out.actor=actor;
     if(!present(actor))return out;
     sdk::CharacterSnapshot c{};sdk::CharacterAttachmentSnapshot carrier{};
-    if(context.read_character(actor,c)!=sdk::Result::success||context.read_character_attachment(actor,carrier)!=sdk::Result::success||carrier.attached>1)return out;
+    if(context.read_character(actor,c)!=sdk::Result::success||context.read_character_attachment(actor,carrier)!=sdk::Result::success||c.size<sizeof(c)||carrier.size<sizeof(carrier)||carrier.attached>1)return out;
     Support support;
     switch(c.ground_state){
         case sdk::CharacterGroundState::grounded:support=Support::walkable;break;
@@ -35,7 +35,7 @@ inline Observation observe(sdk::Context& context,sdk::EntityId actor,bool select
         sdk::VehicleSnapshot vehicle{};
         // This prototype only routes mounted controls for an actual vehicle.
         // Other kinds of carrier remain untouched, not guessed as a drivable car.
-        if(!present(carrier.carrier)||context.read_vehicle(carrier.carrier,vehicle)!=sdk::Result::success)return out;
+        if(!present(carrier.carrier)||context.read_vehicle(carrier.carrier,vehicle)!=sdk::Result::success||vehicle.size<sizeof(vehicle))return out;
         out.carrier=carrier.carrier;
     }
     out.game={true,carrier.attached!=0,selected_live_candidate,support,{c.velocity.x,c.velocity.z},c.velocity.y,c.pending_jump_speed};
@@ -83,7 +83,7 @@ inline MotionReceipt apply(sdk::Context& context,const Observation& obs,const Mo
     if(intent.mount==MountIntent::enter){
         if(settled(obs.game)&&obs.game.vehicle_candidate&&binding&&valid_binding(*binding)){
             sdk::VehicleSnapshot v{};
-            if(context.read_vehicle(binding->vehicle,v)==sdk::Result::success){
+            if(context.read_vehicle(binding->vehicle,v)==sdk::Result::success&&v.size>=sizeof(v)){
                 r.mount_attempted=true;r.mount=context.attach_character(obs.actor,binding->vehicle,binding->seat_anchor,binding->reach);
             }
         }
@@ -108,6 +108,17 @@ class AnimationRouter {
     ClipBinding last_{};
     bool active_=false;
 public:
+    AnimationReceipt apply_charge_mix(sdk::Context& context,const Observation& observed,ChargeBlendBinding bind,float fraction) noexcept {
+        // Only two externally verified static held-pose clips may drive the
+        // anticipation mix. Actual VICE supports rate zero; no animation restart.
+        if(!usable(observed.game)||observed.game.attached||!present(observed.actor)||!bind.configured||bind.low==bind.full||
+           !std::isfinite(fraction)||fraction<0||fraction>1)return {};
+        sdk::AnimationSnapshot actual{};
+        if(context.read_animation(observed.actor,actual)!=sdk::Result::success||actual.size<sizeof(actual))return {};
+        auto result=context.control_animation_mix(observed.actor,bind.low,bind.full,fraction,0);
+        active_=false; // a subsequent tap/release clip must start a new instance
+        return {true,result};
+    }
     AnimationReceipt apply(sdk::Context& context,const Observation& observed,MotionCue cue,ClipBinding clip) noexcept {
         if(!usable(observed.game)||!present(observed.actor)||cue==MotionCue::unavailable||!clip.configured||!std::isfinite(clip.rate)||clip.rate<=0){active_=false;return {};}
         const bool continuity=clip.continuity_group!=0&&last_.continuity_group==clip.continuity_group&&last_.playback_instance==clip.playback_instance;
@@ -116,7 +127,7 @@ public:
             (last_cue_!=cue&&!continuity);
         // A real rig is mandatory. No magic clip index or fabricated success.
         sdk::AnimationSnapshot actual{};
-        if(context.read_animation(observed.actor,actual)!=sdk::Result::success){active_=false;return {};}
+        if(context.read_animation(observed.actor,actual)!=sdk::Result::success||actual.size<sizeof(actual)){active_=false;return {};}
         new_clip=new_clip||actual.clip!=clip.clip||(clip.looping&&actual.playing==0);
         // Do not reactivate a completed non-looping cue on every fixed tick.
         if(!new_clip&&actual.rate==clip.rate&&(actual.looping!=0)==clip.looping){
@@ -150,7 +161,12 @@ inline CameraReceipt apply_camera(sdk::Context& context,const Observation& obs,c
 struct RadioObservation { bool available=false;sdk::AudioProgramSnapshot program{}; };
 inline RadioObservation observe_existing_radio(sdk::Context& context,sdk::EntityId program_output) noexcept {
     RadioObservation out{};
-    if(present(program_output)&&context.read_audio_program(program_output,out.program)==sdk::Result::success)out.available=true;
+    if(present(program_output)&&context.read_audio_program(program_output,out.program)==sdk::Result::success){
+        const auto& p=out.program;
+        out.available=p.size>=sizeof(p)&&p.cue_count>0&&p.cue_index<p.cue_count&&p.cycle_frames>0&&
+            p.program_frame<p.cycle_frames&&p.cue_frame<=p.program_frame;
+        if(!out.available)out.program={};
+    }
     return out;
 }
 } // namespace palmetto::vice_bridge
