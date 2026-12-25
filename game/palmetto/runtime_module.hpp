@@ -1,0 +1,241 @@
+#pragma once
+#include "scene_roles.hpp"
+#include "native_input.hpp"
+#include "radio_port.hpp"
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <cmath>
+#include <chrono>
+#if __has_include("palmetto_smoke_observer.hpp")
+#include "palmetto_smoke_observer.hpp"
+#endif
+
+namespace palmetto {
+inline constexpr double fixed_tick=1.0/120.0;
+inline constexpr float pi=3.14159265358979323846F;
+inline float wrap_angle(float x) noexcept {return std::remainder(x,2*pi);}
+inline Planar view_forward(float yaw) noexcept {return {std::sin(yaw),std::cos(yaw)};}
+inline Planar world_move(Planar local,float yaw) noexcept {
+    const auto f=view_forward(yaw);return limited({f.x*local.z+f.z*local.x,f.z*local.z-f.x*local.x},1);
+}
+inline sdk::Quaternion look_rotation(float yaw,float pitch) noexcept {
+    // Camera's local -Z looks toward world view direction; Y is up.
+    const float a=(yaw+pi)*0.5F,b=pitch*0.5F;
+    return {std::cos(a)*std::sin(b),std::sin(a)*std::cos(b),-std::sin(a)*std::sin(b),std::cos(a)*std::cos(b)};
+}
+inline sdk::Vector3 rotated(const float q[4],sdk::Vector3 v) noexcept {
+    const auto cross=[](sdk::Vector3 a,sdk::Vector3 b){return sdk::Vector3{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
+    const sdk::Vector3 u{q[0],q[1],q[2]};const auto a=cross(u,v),b=cross(u,a);
+    return {v.x+2*(q[3]*a.x+b.x),v.y+2*(q[3]*a.y+b.y),v.z+2*(q[3]*a.z+b.z)};
+}
+inline bool line_of_sight(sdk::Context& context,const sdk::EntitySnapshot& from,const sdk::EntitySnapshot& to) noexcept {
+    if(from.region!=to.region)return false;
+    sdk::SolidRayQuery q{};q.region=from.region;q.excluded=from.id;
+    q.origin[0]=from.position[0];q.origin[1]=from.position[1]+0.75;q.origin[2]=from.position[2];
+    const double dx=to.position[0]-q.origin[0],dy=to.position[1]+0.75-q.origin[1],dz=to.position[2]-q.origin[2],distance=std::hypot(dx,dy,dz);
+    if(!(distance>0.01&&distance<=16))return false;
+    q.direction={static_cast<float>(dx/distance),static_cast<float>(dy/distance),static_cast<float>(dz/distance)};
+    q.max_distance=static_cast<float>(distance);sdk::SolidRaySnapshot hit{};
+    if(context.raycast_solid(q,hit)!=sdk::Result::success||hit.size<sizeof(hit)||hit.hit>1)return false;
+    return hit.hit==0||vice_bridge::equal(hit.entity,to.id);
+}
+class RuntimeModule {
+    using PadProvider=PadSample(*)() noexcept;
+    SceneSpec spec_;
+    PadProvider provider_=nullptr;
+    std::optional<SceneRoles> ids_;
+    std::optional<ContextSession> session_;
+    std::optional<CandidateRigProfile> rig_;
+    std::array<std::optional<NpcReaction>,8> npc_{};
+    vice_bridge::AnimationRouter animation_;
+    KeyboardRouter keyboard_;PadRouter pad_;RadioPort radio_;
+    bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false;
+    float yaw_=0,pitch_=0;
+    std::chrono::steady_clock::time_point last_update_{};
+    bool pause_pending_=false;
+    ContextHint last_hint_=ContextHint::unavailable;
+    static const char* hint(ContextHint h) noexcept {
+        switch(h){
+            case ContextHint::on_foot:return "Palmetto: LT / F focus; A / Space hop; Y / E enter; View / C camera.";
+            case ContextHint::focusing_target:return "Palmetto: B / B quick box; A / Space tap or hold/release comic kick.";
+            case ContextHint::focusing_no_target:return "Palmetto: focus has no visible eligible game target.";
+            case ContextHint::charging:return "Palmetto: charge held, release A / Space for comic kick.";
+            case ContextHint::striking:return "Palmetto: comic interaction in progress.";
+            case ContextHint::vehicle:return "Palmetto: vehicle RT throttle, LT brake; Y / E exit; D-pad left / R radio.";
+            case ContextHint::unavailable:return "Palmetto: input/scene unavailable.";
+        }return "Palmetto: input unavailable.";
+    }
+    void neutral(sdk::Context& c) noexcept {
+        if(!ids_)return;
+        sdk::CharacterAttachmentSnapshot a{};
+        if(c.read_character_attachment(ids_->actor,a)!=sdk::Result::success||a.size<sizeof(a)||a.attached>1)return;
+        if(a.attached){if(vice_bridge::equal(a.carrier,ids_->vehicle))(void)c.control_vehicle(a.carrier,0,0,1);}
+        else (void)c.control_character(ids_->actor,{},0);
+    }
+    void cancel(const sdk::HostApi* host,sdk::Context& c) noexcept {
+        if(session_){session_->cancel_input();}
+        keyboard_.reset(window_focus_);(void)pad_.step({},false,false,false);prior_pad_=false;
+        neutral(c);
+        if(ids_)for(auto id:ids_->npcs)if(vice_bridge::present(id)){
+            sdk::CharacterAttachmentSnapshot attachment{};
+            if(c.read_character_attachment(id,attachment)==sdk::Result::success&&attachment.size>=sizeof(attachment)&&!attachment.attached)(void)c.control_character(id,{},0);
+        }
+        radio_.cancel(host);
+    }
+    vice_bridge::VehicleBinding vehicle_binding() const noexcept {return {ids_->vehicle,spec_.seat_anchor,spec_.exit_anchor,spec_.mount_reach,spec_.exit_speed,spec_.exit_drop};}
+    void camera(sdk::Context& ctx,const vice_bridge::Observation& obs,const MovementIntent& intent,const sdk::EntitySnapshot& actor) noexcept {
+        vice_bridge::CameraFrame frame{};frame.camera=ids_->camera;frame.mode=intent.camera;frame.anchor=intent.anchor;
+        const auto f=view_forward(yaw_);sdk::EntitySnapshot carrier{};
+        if(obs.game.attached&&!read_spatial(ctx,obs.carrier,carrier))return;
+        std::array<double,3> center{actor.position[0],actor.position[1]+spec_.actor_eye_height,actor.position[2]};
+        if(intent.camera==CameraMode::first_person){
+            if(obs.game.attached){const auto eye=rotated(carrier.rotation,spec_.cabin_eye);center={carrier.position[0]+eye.x,carrier.position[1]+eye.y,carrier.position[2]+eye.z};}
+            for(unsigned i=0;i<3;++i)frame.pose.position[i]=center[i];
+        }else{
+            const double distance=obs.game.attached?5.5:4.1,height=obs.game.attached?2.1:1.4;
+            const double dx=-f.x*distance,dy=height,dz=-f.z*distance;
+            const double length=std::hypot(dx,dy,dz);double fraction=1;
+            sdk::SolidRayQuery ray{};ray.region=actor.region;ray.excluded=obs.game.attached?obs.carrier:obs.actor;
+            for(unsigned i=0;i<3;++i)ray.origin[i]=center[i];
+            ray.direction={static_cast<float>(dx/length),static_cast<float>(dy/length),static_cast<float>(dz/length)};
+            ray.max_distance=static_cast<float>(length);sdk::SolidRaySnapshot hit{};
+            const auto result=ctx.raycast_solid(ray,hit);
+            if(result==sdk::Result::success&&hit.size>=sizeof(hit)&&hit.hit<=1){
+                if(hit.hit){if(!std::isfinite(hit.distance)||hit.distance<0||hit.distance>length)return;fraction=std::clamp((hit.distance-0.18)/length,0.0,1.0);if(fraction<0.1)return;}
+            }else if(spec_.require_camera_collision)return;
+            frame.pose.position[0]=center[0]+dx*fraction;frame.pose.position[1]=center[1]+dy*fraction;frame.pose.position[2]=center[2]+dz*fraction;
+        }
+        const auto q=look_rotation(yaw_,intent.camera==CameraMode::first_person?pitch_:std::clamp(pitch_-0.32F,-0.9F,0.25F));
+        frame.pose.rotation[0]=q.x;frame.pose.rotation[1]=q.y;frame.pose.rotation[2]=q.z;frame.pose.rotation[3]=q.w;
+        const auto receipt=vice_bridge::apply_camera(ctx,obs,intent,frame);
+        if(intent.camera==CameraMode::first_person&&receipt.pose==sdk::Result::success){
+            sdk::WorldClockSnapshot clock{};
+            if(ctx.read_world_clock(clock)==sdk::Result::success&&clock.size>=sizeof(clock)){
+                sdk::LocalFirstPersonRequest request{};request.world_ticks=clock.ticks;request.actor=obs.actor;request.camera=ids_->camera;
+                if(obs.game.attached){request.carrier=obs.carrier;request.carrier_local_eye=spec_.cabin_eye;
+                    const auto heading=std::atan2(2*(carrier.rotation[3]*carrier.rotation[1]+carrier.rotation[0]*carrier.rotation[2]),1-2*(carrier.rotation[1]*carrier.rotation[1]+carrier.rotation[2]*carrier.rotation[2]));
+                    const auto rel=look_rotation(yaw_-heading,pitch_);request.carrier_local_rotation[0]=rel.x;request.carrier_local_rotation[1]=rel.y;request.carrier_local_rotation[2]=rel.z;request.carrier_local_rotation[3]=rel.w;
+                }
+                (void)ctx.request_local_first_person(request);
+            }
+        }
+    }
+public:
+    explicit RuntimeModule(SceneSpec spec,PadProvider provider=nullptr) noexcept:spec_(spec),provider_(provider){}
+    bool start(const sdk::HostApi* host) {
+        if(started_||!host)return false;
+        sdk::Context context(host);ids_=resolve_roles(spec_);
+        if(!ids_||!validate_scene(context,spec_,*ids_)){context.log(sdk::LogLevel::error,"Palmetto: required authored role/physics/camera binding unavailable.");return false;}
+        if(!spec_.cooked_rig.empty()){
+            rig_=CandidateRigProfile::from_cooked_catalog(spec_.cooked_rig);
+            if(!rig_||!spec_.inspected_timing){context.log(sdk::LogLevel::error,"Palmetto: rig catalog and reviewed timing required; no guessed animation.");return false;}
+        }
+        session_.emplace(Parameters{},spec_.inspected_timing.value_or(StrikeParameters{}));
+        for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n]))npc_[n].emplace(n+1);
+        if(!radio_.start(host,spec_,*ids_)){radio_.stop(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
+        last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
+    }
+    void event(const sdk::HostApi* host,const sdk::Event& e) noexcept {
+        if(!started_||!host)return;
+        sdk::Context c(host);keyboard_.event(e);
+        if(e.kind==sdk::EventKind::window_focus_changed){window_focus_=(e.flags&1U)!=0;if(!window_focus_)cancel(host,c);}
+        if(e.kind==sdk::EventKind::mouse_move&&window_focus_&&std::isfinite(e.delta_x)&&std::isfinite(e.delta_y)&&!prior_pad_){
+            yaw_=wrap_angle(yaw_+static_cast<float>(std::clamp(e.delta_x,-100.0,100.0))*0.003F);
+            pitch_=std::clamp(pitch_-static_cast<float>(std::clamp(e.delta_y,-100.0,100.0))*0.002F,-0.7F,0.7F);
+        }
+    }
+    void update(const sdk::HostApi* host,double delta) noexcept {
+        if(!started_||!host||!session_)return;
+        sdk::Context c(host);
+        const auto now=std::chrono::steady_clock::now();
+        // Input watchdog only (never a simulation clock). After a silent host
+        // pause/stall, discard held input/charge rather than synthesize release.
+        const bool gap=now-last_update_>std::chrono::seconds(1);last_update_=now;
+        if(pause_pending_||gap){pause_pending_=false;cancel(host,c);return;}
+        if(!window_focus_||!std::isfinite(delta)||std::abs(delta-fixed_tick)>0.000001){
+            cancel(host,c);if(window_focus_&&!reported_bad_tick_){c.log(sdk::LogLevel::warning,"Palmetto: non-fixed gameplay update blocked.");reported_bad_tick_=true;}return;
+        }
+        reported_bad_tick_=false;
+        sdk::EntitySnapshot actor{},vehicle{};sdk::VehicleSnapshot v{};
+        if(!read_spatial(c,ids_->actor,actor)){cancel(host,c);return;}
+        const bool candidate=read_spatial(c,ids_->vehicle,vehicle)&&vehicle.region==actor.region&&c.read_vehicle(ids_->vehicle,v)==sdk::Result::success&&v.size>=sizeof(v);
+        auto obs=vice_bridge::observe(c,ids_->actor,candidate);
+        if(!usable(obs.game)||(obs.game.attached&&!vice_bridge::equal(obs.carrier,ids_->vehicle))){cancel(host,c);return;}
+        auto k=keyboard_.consume(obs.game.attached,true);PadIntent p{};
+        if(provider_)p=pad_.step(provider_(),window_focus_,obs.game.attached,true);
+        if(p.actions.device_lost||(!p.pad_ready&&prior_pad_)){cancel(host,c);return;}
+        prior_pad_=p.pad_ready;if(prior_pad_)keyboard_.reset(window_focus_);
+        auto actions=prior_pad_?p.actions:k.actions;
+        if(prior_pad_&&!p.radio_owns_input){yaw_=wrap_angle(yaw_+p.look.x*0.025F);pitch_=std::clamp(pitch_+p.look.z*0.02F,-0.7F,0.7F);}
+        actions.movement.move=world_move(actions.movement.move,yaw_);
+        FocusCandidates candidates{};NpcOverlaps overlaps{};
+        std::array<std::optional<sdk::EntitySnapshot>,8> actual_npc{};
+        for(unsigned n=0;n<npc_.size();++n)if(npc_[n]){
+            (void)npc_[n]->step();sdk::EntitySnapshot e{};if(!read_spatial(c,ids_->npcs[n],e)||e.region!=actor.region)continue;
+            actual_npc[n]=e;
+            const Planar relative{static_cast<float>(e.position[0]-actor.position[0]),static_cast<float>(e.position[2]-actor.position[2])};
+            const bool visible=line_of_sight(c,actor,e);
+            candidates[n]={n+1,relative,true,visible};
+            // Fictional game interaction bubble in the neutral fixture only;
+            // actual contact/hit geometry stays a game acceptance task.
+            overlaps[n]={n+1,visible&&magnitude(relative)<=2.0F&&std::abs(e.position[1]-actor.position[1])<1.5,npc_[n]->accepts_reaction()};
+        }
+        auto out=session_->step(actions,obs.game,view_forward(yaw_),candidates,overlaps);
+        if(out.focus.target){const auto target_yaw=std::atan2(out.focus.relative.x,out.focus.relative.z);yaw_=wrap_angle(yaw_+std::clamp(wrap_angle(target_yaw-yaw_),-0.04F,0.04F));}
+        [[maybe_unused]] const auto motion_receipt=vice_bridge::apply(c,obs,out.movement,vehicle_binding());
+        if(!obs.game.attached&&out.movement.mount==MountIntent::none){
+            const Planar facing=out.focus.target?out.focus.relative:out.movement.desired;
+            if(magnitude(facing)>0.15F){
+                const float heading=std::atan2(facing.x,facing.z)+spec_.model_forward_yaw_offset;
+                (void)c.set_character_facing(obs.actor,{0,std::sin(heading*.5F),0,std::cos(heading*.5F)});
+            }
+        }
+        if(vice_bridge::route_existing_vehicle_controls(obs,out.movement)){
+            float throttle=prior_pad_?p.throttle:k.throttle,steering=prior_pad_?p.steering:k.steering,brake=prior_pad_?p.brake:k.brake;
+            (void)c.control_vehicle(obs.carrier,throttle,steering,brake);
+        }
+        [[maybe_unused]] bool accepted_reaction=false;
+        if(out.strike.reaction){const auto n=out.strike.reaction->target;if(n>=1&&n<=npc_.size()&&npc_[n-1])accepted_reaction=npc_[n-1]->apply(*out.strike.reaction);}
+#if defined(PALMETTO_SYNTHETIC_SMOKE_OBSERVER)
+        // Optional isolated neutral smoke hook supplied externally. No production
+        // observer, path, file I/O, or private scene data is committed or staged.
+        std::array<NpcReactionPhase,8> phases{};
+        for(unsigned n=0;n<npc_.size();++n)if(npc_[n])phases[n]=npc_[n]->phase();
+        static_assert(noexcept(palmetto_observe_synthetic_tick(out,motion_receipt,phases,accepted_reaction)));
+        palmetto_observe_synthetic_tick(out,motion_receipt,phases,accepted_reaction);
+#endif
+        for(unsigned n=0;n<npc_.size();++n)if(npc_[n]&&actual_npc[n]){
+            const auto state=npc_[n]->phase();if(state==NpcReactionPhase::normal)continue;
+            // Game-only comic movement cue; still uses VICE collision/character solver.
+            Planar movement{};
+            if(state==NpcReactionPhase::flee||state==NpcReactionPhase::comic_recoil){
+                const Planar away{static_cast<float>(actual_npc[n]->position[0]-actor.position[0]),static_cast<float>(actual_npc[n]->position[2]-actor.position[2])};
+                const auto unit=limited(away,1);const float pace=state==NpcReactionPhase::comic_recoil?1.0F+npc_[n]->reaction_strength():1.2F;
+                movement={unit.x*pace,unit.z*pace};
+            }
+            (void)c.control_character(ids_->npcs[n],{movement.x,0,movement.z},0);
+        }
+        if(rig_){
+            bool mixed=false;
+            if(out.charging){auto r=animation_.apply_charge_mix(c,obs,rig_->charge_blend(spec_.reviewed_static_charge_pair),out.charge_fraction);mixed=r.attempted&&r.result==sdk::Result::success;}
+            if(!mixed)(void)animation_.apply(c,obs,out.movement.cue,rig_->select(out.movement.cue,out.movement.gait_weight,out.strike.strength));
+        }
+        // After mutation, refresh attachment and actor before changing camera/radio.
+        auto fresh=vice_bridge::observe(c,ids_->actor,candidate);sdk::EntitySnapshot fresh_actor{};
+        if(usable(fresh.game)&&read_spatial(c,ids_->actor,fresh_actor)){
+            auto camera_intent=out.movement;camera_intent.anchor=fresh.game.attached?CameraAnchor::carrier:CameraAnchor::character;camera(c,fresh,camera_intent,fresh_actor);
+            radio_.update(host,fresh.game.attached,p,prior_pad_?KeyboardIntent{}:k);
+            if(!radio_.enabled()&&vice_bridge::present(ids_->radio_probe))(void)vice_bridge::observe_existing_radio(c,ids_->radio_probe);
+        }else radio_.cancel(host);
+        if(out.hint!=last_hint_){last_hint_=out.hint;c.log(sdk::LogLevel::info,hint(out.hint));}
+    }
+    void frame(sdk::Frame& f) noexcept {
+        f.clear_color={0.07F,0.10F,0.14F,1};
+        // Frame callback is read-only. A long silent fixed-tick gap marks input
+        // for cancellation at next writable update; no engine time is changed.
+        if(started_&&std::chrono::steady_clock::now()-last_update_>std::chrono::seconds(1))pause_pending_=true;
+    }
+    void stop(const sdk::HostApi* host) noexcept {if(!host)return;sdk::Context c(host);if(started_)cancel(host,c);radio_.stop(host);started_=false;session_.reset();}
+};
+} // namespace palmetto

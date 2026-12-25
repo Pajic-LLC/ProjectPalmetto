@@ -189,7 +189,7 @@ struct PadSample {
     float lt=0,rt=0;Planar move{},look{};
 };
 struct PadIntent {
-    ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false;
+    ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
 };
 class PadRouter {
@@ -219,6 +219,7 @@ public:
             if(!p.radio_hold&&!radio_)radio_suppressed_=false;
             if(p.radio_hold&&!radio_&&!radio_suppressed_){radio_=true;out.radio_open=true;}
             if(radio_){
+                out.radio_owns_input=true;
                 // Radio selection owns these face-button edges while mounted;
                 // no boxing/kick/hop or camera/vehicle transition from them.
                 out.radio_cancel=p.b&&!previous_.b;out.radio_off=p.radio_off&&!previous_.radio_off;
