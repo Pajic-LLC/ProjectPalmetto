@@ -98,6 +98,30 @@ def main() -> int:
                 return 1
             if not run([str(binary)], f"Run {label}"):
                 return 1
+        # Actual exported module entry bytes, separately bound only to the
+        # explicit synthetic commerce catalogue. Do not alter normal bindings.
+        stage = Path(directory) / "commerce-entry"
+        stage.mkdir()
+        shutil.copyfile(ROOT / "game/game.cpp", stage / "game.cpp")
+        shutil.copyfile(ROOT / "tests/fixtures/commerce/scene_bindings.hpp", stage / "scene_bindings.hpp")
+        commerce = Path(directory) / "commerce-module"
+        command = [compiler, "-std=c++23", "-O2", "-DNDEBUG", "-Wall", "-Wextra",
+                   "-Wpedantic", "-Werror", "-Igame", "-I", str(include),
+                   "-Itests/fixtures/commerce", str(stage / "game.cpp"),
+                   "tests/commerce_module_tests.cpp", "-o", str(commerce)]
+        if not run(command, "Compile synthetic authored commerce entry"):
+            return 1
+        if not run([str(commerce)], "Run synthetic authored commerce entry"):
+            return 1
+        # Standalone and joined virtual transaction/accessory checks keep assert enabled.
+        for index, source in enumerate(("tests/red_roo_tests.cpp", "tests/red_roo_context_integration_tests.cpp", "tests/pinna_pods_tests.cpp")):
+            binary = Path(directory) / f"game-assert-fixture-{index}"
+            if not run([compiler, "-std=c++20", "-O2", "-DNDEBUG", "-UNDEBUG",
+                        "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Igame",
+                        source, "-o", str(binary)], "Compile " + source):
+                return 1
+            if not run([str(binary)], "Run " + source):
+                return 1
     print("All portable source fixtures passed; no native engine/scene/audio run.")
     return 0
 

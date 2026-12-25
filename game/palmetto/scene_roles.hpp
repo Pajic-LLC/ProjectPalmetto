@@ -2,6 +2,7 @@
 #include "vice_bridge.hpp"
 #include "context_controls.hpp"
 #include "interaction_window.hpp"
+#include "commerce_spec.hpp"
 #include <span>
 #include <string_view>
 #include <array>
@@ -44,6 +45,7 @@ struct SceneSpec {
     sdk::Vector3 seat_anchor{},exit_anchor{},cabin_eye{};
     float mount_reach=0,exit_speed=0,exit_drop=0,actor_eye_height=0,model_forward_yaw_offset=0;
     std::optional<StrikeParameters> inspected_timing;
+    CommerceSpec commerce{}; // explicit game-owned optional role catalogue
 };
 struct SceneRoles {
     sdk::EntityId project{},environment{},spawn{},actor{},camera{},vehicle{},radio_probe{};

@@ -190,15 +190,18 @@ public:
 struct PadSample {
     bool connected=false,a=false,b=false,y=false,view=false,radio_hold=false,radio_off=false;
     float lt=0,rt=0;Planar move{},look{};
+    // Only a verified provider may advertise the actual west-button field.
+    bool use_x_available=false,use_x_held=false;
 };
 struct PadIntent {
     ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
+    bool use_x_available=false,use_x_held=false;
 };
 class PadRouter {
     PadSample previous_{};bool ready_=false,aim_=false,radio_=false,radio_suppressed_=false;
     static bool neutral(PadSample p) noexcept {
-        return !p.a&&!p.b&&!p.y&&!p.view&&!p.radio_hold&&!p.radio_off&&std::isfinite(p.lt)&&std::isfinite(p.rt)&&p.lt>=0&&p.rt>=0&&p.lt<0.1F&&p.rt<0.1F&&
+        return !p.a&&!p.b&&!p.y&&!p.view&&!p.radio_hold&&!p.radio_off&&(!p.use_x_available||!p.use_x_held)&&std::isfinite(p.lt)&&std::isfinite(p.rt)&&p.lt>=0&&p.rt>=0&&p.lt<0.1F&&p.rt<0.1F&&
                finite(p.move)&&finite(p.look)&&magnitude(p.move)<0.15F&&magnitude(p.look)<0.15F;
     }
 public:
@@ -213,6 +216,7 @@ public:
         actions.movement.camera_pressed=p.view&&!previous_.view;
         if(!attached){
             radio_=radio_suppressed_=false;
+            out.use_x_available=p.use_x_available;out.use_x_held=p.use_x_available&&p.use_x_held;
             aim_=aim_?p.lt>0.15F:p.lt>=0.25F;
             actions.focus_held=aim_;actions.a_held=p.a;actions.a_pressed=p.a&&!previous_.a;
             actions.a_released=!p.a&&previous_.a;actions.b_pressed=p.b&&!previous_.b;

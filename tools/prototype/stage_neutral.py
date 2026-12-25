@@ -8,7 +8,9 @@ PROJECT = uuid.UUID('a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d')
 PAD_BLOB = '7ec1ba94bba3e5719e950addb23da88416e58d47'
 SOURCE_FILES = ('game/game.cpp','game/scene_bindings.hpp','game/palmetto/locomotion.hpp','game/palmetto/arcade_reactions.hpp',
     'game/palmetto/context_controls.hpp','game/palmetto/rig_profile.hpp','game/palmetto/vice_bridge.hpp','game/palmetto/scene_roles.hpp','game/palmetto/interaction_window.hpp',
-    'game/palmetto/native_input.hpp','game/palmetto/radio_port.hpp','game/palmetto/runtime_module.hpp')
+    'game/palmetto/native_input.hpp','game/palmetto/radio_port.hpp','game/palmetto/runtime_module.hpp',
+    'game/palmetto/commerce_spec.hpp','game/palmetto/commerce_port.hpp','game/palmetto/wardrobe.hpp',
+    'game/palmetto/context_use.hpp','game/palmetto/red_roo.hpp')
 
 def uid(role): return str(uuid.uuid5(PROJECT, role))
 def blob_hash(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()

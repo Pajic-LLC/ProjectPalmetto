@@ -2,6 +2,7 @@
 #include "scene_roles.hpp"
 #include "native_input.hpp"
 #include "radio_port.hpp"
+#include "commerce_port.hpp"
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -49,7 +50,7 @@ class RuntimeModule {
     std::optional<CandidateRigProfile> rig_;
     std::array<std::optional<NpcReaction>,8> npc_{};
     vice_bridge::AnimationRouter animation_;
-    KeyboardRouter keyboard_;PadRouter pad_;RadioPort radio_;
+    KeyboardRouter keyboard_;PadRouter pad_;RadioPort radio_;CommercePort commerce_;
     bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false;
     float yaw_=0,pitch_=0;
     std::chrono::steady_clock::time_point last_update_{};
@@ -81,6 +82,7 @@ class RuntimeModule {
     }
     void cancel(const sdk::HostApi* host,sdk::Context& c) noexcept {
         if(session_){session_->cancel_input();}
+        commerce_.cancel();
         keyboard_.reset(window_focus_);(void)pad_.step({},false,false,false);prior_pad_=false;
         neutral(c);
         if(ids_&&interactions_enabled_)for(auto id:ids_->npcs)if(vice_bridge::present(id))neutral_owned_dummy(c,id);
@@ -166,8 +168,9 @@ public:
         }
         session_.emplace(Parameters{},spec_.inspected_timing.value_or(StrikeParameters{}));
         for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n]))npc_[n].emplace(n+1);
-        if(!radio_.start(host,spec_,*ids_)){radio_.close_writable(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
-        last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
+        if(!commerce_.start(context,spec_,*ids_)){context.log(sdk::LogLevel::error,"Palmetto: explicit commerce roles or activation unavailable.");return false;}
+        if(!radio_.start(host,spec_,*ids_)){commerce_.stop();radio_.close_writable(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
+        last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;commerce_.activate();context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
     }
     void event(const sdk::HostApi* host,const sdk::Event& e) noexcept {
         if(!started_||!host||e.size<sizeof(sdk::Event))return;
@@ -181,12 +184,14 @@ public:
     void update(const sdk::HostApi* host,double delta) noexcept {
         if(!started_||!host||!session_)return;
         sdk::Context c(host);
+        const bool valid_tick=std::isfinite(delta)&&std::abs(delta-fixed_tick)<=0.000001;
+        if(valid_tick)commerce_.begin_tick();
         const auto now=std::chrono::steady_clock::now();
         // Input watchdog only (never a simulation clock). After a silent host
         // pause/stall, discard held input/charge rather than synthesize release.
         const bool gap=now-last_update_>std::chrono::seconds(1);last_update_=now;
         if(pause_pending_||gap){pause_pending_=false;cancel(host,c);return;}
-        if(!window_focus_||!std::isfinite(delta)||std::abs(delta-fixed_tick)>0.000001){
+        if(!window_focus_||!valid_tick){
             cancel(host,c);if(window_focus_&&!reported_bad_tick_){c.log(sdk::LogLevel::warning,"Palmetto: non-fixed gameplay update blocked.");reported_bad_tick_=true;}return;
         }
         reported_bad_tick_=false;
@@ -245,6 +250,10 @@ public:
             overlaps[n]={n+1,overlapping,npc_[n]->accepts_reaction()};
         }
         auto out=session_->step(actions,obs.game,view_forward(yaw_),candidates,overlaps);
+        commerce_.observe_use(c,host,actor,obs.game,out,actions,prior_pad_?p.use_x_available:true,
+            prior_pad_?p.use_x_held:k.use_x_held,prior_pad_&&p.radio_owns_input);
+        commerce_.boost_movement(out.movement,obs.game,!out.focus.held&&!out.charging&&!out.strike.lock_motion);
+        if(out.strike.reaction)commerce_.boost_comic(*out.strike.reaction);
         if(out.focus.target){const auto target_yaw=std::atan2(out.focus.relative.x,out.focus.relative.z);yaw_=wrap_angle(yaw_+std::clamp(wrap_angle(target_yaw-yaw_),-0.04F,0.04F));}
         [[maybe_unused]] const auto motion_receipt=vice_bridge::apply(c,obs,out.movement,vehicle_binding());
         if(!obs.game.attached&&out.movement.mount==MountIntent::none){
@@ -259,7 +268,16 @@ public:
             (void)c.control_vehicle(obs.carrier,throttle,steering,brake);
         }
         [[maybe_unused]] bool accepted_reaction=false;
-        if(out.strike.reaction){const auto n=out.strike.reaction->target;if(n>=1&&n<=npc_.size()&&npc_[n-1])accepted_reaction=npc_[n-1]->apply(*out.strike.reaction);}
+        if(out.strike.reaction){
+            const auto n=out.strike.reaction->target;
+            if(n>=1&&n<=npc_.size()&&npc_[n-1]){
+                accepted_reaction=npc_[n-1]->apply(*out.strike.reaction);
+                if(accepted_reaction)commerce_.accepted(*out.strike.reaction,npc_[n-1]->phase());
+            }
+        }
+        for(unsigned n=0;n<npc_.size();++n)if(npc_[n])
+            commerce_.observe_pose(c,ids_->npcs[n],n,npc_[n]->phase(),actual_npc[n].has_value());
+        commerce_.finish();
 #if defined(PALMETTO_SYNTHETIC_SMOKE_OBSERVER)
         // Optional isolated neutral smoke hook supplied externally. No production
         // observer, path, file I/O, or private scene data is committed or staged.
@@ -305,7 +323,7 @@ public:
         // control writes here. The writable cancel path and host teardown own them.
         if(session_)session_->cancel_input();
         keyboard_.reset(false);(void)pad_.step({},false,false,false);prior_pad_=false;
-        radio_.release_after_stop();started_=false;session_.reset();rig_.reset();
+        radio_.release_after_stop();commerce_.stop();started_=false;session_.reset();rig_.reset();
     }
 };
 } // namespace palmetto

@@ -13,7 +13,7 @@ template<class NativePad> PadSample map_existing_native_pad(const NativePad& p) 
     out.radio_hold=p.hold;out.radio_off=p.off;out.lt=p.lt;out.rt=p.rt;
     out.move={p.move_x,p.move_y};out.look={p.x,p.y};return out;
 }
-struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false;float throttle=0,steering=0,brake=0;};
+struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false;float throttle=0,steering=0,brake=0;};
 class KeyboardRouter {
     using Key=vice::runtime::module::Key;
     std::array<bool,128> held_{};
@@ -46,7 +46,7 @@ public:
         if(focused_&&active){
             i.movement.move=limited({side,forward},1);i.movement.interact_pressed=y_press_;i.movement.camera_pressed=view_press_;
             if(mounted){out.throttle=forward;out.steering=side;out.brake=down(Key::space)?1.0F:0.0F;out.radio_next=radio_next_;out.radio_off=radio_off_;}
-            else{i.focus_held=down(Key::f);i.a_held=down(Key::space);i.a_pressed=a_press_;i.a_released=a_release_;i.b_pressed=b_press_;i.movement.sprint=down(Key::q);}
+            else{out.use_x_held=down(Key::x)||radio_off_;i.focus_held=down(Key::f);i.a_held=down(Key::space);i.a_pressed=a_press_;i.a_released=a_release_;i.b_pressed=b_press_;i.movement.sprint=down(Key::q);}
         }
         a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=false;
         return out;
