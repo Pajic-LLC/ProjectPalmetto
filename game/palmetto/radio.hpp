@@ -35,9 +35,12 @@ struct Station {
 };
 
 enum class State { fresh, ready, faulted, closed };
+// A single receiver route controls the already bound listener-relative
+// program bank. Personal and cabin are never two independent emitters.
+enum class ReceiverRoute : std::uint8_t { none,cabin,personal };
 enum class Result { ok, invalid_catalog, unsupported_host, scene_not_owned,
                     not_ready, invalid_selection, invalid_volume, unavailable,
-                    host_failure };
+                    host_failure, invalid_receiver_route };
 
 struct NowPlaying {
     StationId station = 0;
@@ -67,7 +70,11 @@ public:
 
     [[nodiscard]] State state() const noexcept { return state_; }
     [[nodiscard]] Selection tuned() const noexcept { return tuned_; }
-    [[nodiscard]] bool cabin_active() const noexcept { return cabin_active_; }
+    [[nodiscard]] bool cabin_active() const noexcept { return route_==ReceiverRoute::cabin; }
+    [[nodiscard]] ReceiverRoute receiver_route() const noexcept {return route_;}
+    [[nodiscard]] bool accepts_host(const sdk::HostApi* host) const noexcept {
+        return state_==State::ready&&same_host(host);
+    }
     [[nodiscard]] float volume() const noexcept { return volume_; }
     [[nodiscard]] bool selector_open() const noexcept { return selector_open_; }
     [[nodiscard]] Selection hovered() const noexcept { return hovered_; }
@@ -142,7 +149,7 @@ public:
     }
 
     [[nodiscard]] Result tune(const sdk::HostApi* host, Selection selection) noexcept {
-        return change(host, selection, cabin_active_, volume_);
+        return change(host, selection, route_, volume_);
     }
 
     // Progress through the configured stations and Off, without resetting any
@@ -157,11 +164,18 @@ public:
     // Game-owned cabin state only: exiting mutes the receiver, not the station
     // clock or the selection. Re-entering resumes the same live program.
     [[nodiscard]] Result set_cabin_active(const sdk::HostApi* host, bool active) noexcept {
-        return change(host, tuned_, active, volume_);
+        return set_receiver_route(host,active?ReceiverRoute::cabin:ReceiverRoute::none);
     }
-
+    [[nodiscard]] Result set_receiver_route(const sdk::HostApi* host, ReceiverRoute route) noexcept {
+        return change(host,tuned_,route,volume_);
+    }
+    // Select station plus route atomically (never unmute a prior station for
+    // one callback just before a personal selection commits).
+    [[nodiscard]] Result select_receiver(const sdk::HostApi* host,Selection selection,ReceiverRoute route) noexcept {
+        return change(host,selection,route,volume_);
+    }
     [[nodiscard]] Result set_volume(const sdk::HostApi* host, float volume) noexcept {
-        return change(host, tuned_, cabin_active_, volume);
+        return change(host, tuned_, route_, volume);
     }
 
     // Selector/UI state is independent of tuning. Hover and cancel are pure
@@ -186,8 +200,11 @@ public:
     }
 
     [[nodiscard]] Result commit_selector(const sdk::HostApi* host) noexcept {
+        return commit_selector(host,route_);
+    }
+    [[nodiscard]] Result commit_selector(const sdk::HostApi* host,ReceiverRoute route) noexcept {
         if (!selector_open_ || state_ != State::ready) return Result::not_ready;
-        const auto result = tune(host, hovered_);
+        const auto result = select_receiver(host,hovered_,route);
         if (result == Result::ok) cancel_selector();
         return result;
     }
@@ -211,7 +228,7 @@ public:
         const auto& cue = spec.cues[snapshot.cue_index];
         return NowPlaying{station, spec.label, cue.title, cue.creator, snapshot,
             tuned_ && *tuned_ == station,
-            audible(tuned_, cabin_active_, volume_) == Selection{station} ? volume_ : 0.0F};
+            audible(tuned_, route_, volume_) == Selection{station} ? volume_ : 0.0F};
     }
 
     // The SDK exposes no unbind; silence only owned programs. Invoke in the
@@ -223,7 +240,7 @@ public:
         const bool silenced = mute_owned(host);
         state_ = silenced ? State::closed : State::faulted;
         tuned_.reset();
-        cabin_active_ = false;
+        route_ = ReceiverRoute::none;
         cancel_selector();
         return silenced ? Result::ok : Result::host_failure;
     }
@@ -280,8 +297,11 @@ private:
                snapshot.program_frame < snapshot.cycle_frames &&
                snapshot.cue_frame <= snapshot.program_frame;
     }
-    static Selection audible(Selection selection, bool cabin, float gain) noexcept {
-        return cabin && gain > 0 ? selection : std::nullopt;
+    static bool valid_route(ReceiverRoute route) noexcept {
+        return route==ReceiverRoute::none||route==ReceiverRoute::cabin||route==ReceiverRoute::personal;
+    }
+    static Selection audible(Selection selection, ReceiverRoute route, float gain) noexcept {
+        return route!=ReceiverRoute::none&&gain>0 ? selection : std::nullopt;
     }
     bool gain(sdk::Context& ctx, StationId station, float value) const noexcept {
         // Verify a program still exists before touching gain; never apply a
@@ -305,23 +325,24 @@ private:
         (void)mute_owned(host);  // Best effort only, never promises silence.
         state_ = State::faulted;
         tuned_.reset();
-        cabin_active_ = false;
+        route_ = ReceiverRoute::none;
         cancel_selector();
         return Result::host_failure;
     }
-    Result change(const sdk::HostApi* host, Selection selected, bool cabin,
+    Result change(const sdk::HostApi* host, Selection selected, ReceiverRoute route,
                   float volume) noexcept {
         if (state_ != State::ready) return Result::not_ready;
         if (!same_host(host)) return Result::unsupported_host;
         if (!valid_selection(selected)) return Result::invalid_selection;
+        if (!valid_route(route)) return Result::invalid_receiver_route;
         if (!std::isfinite(volume) || volume < 0 || volume > 1)
             return Result::invalid_volume;
-        if (selected == tuned_ && cabin == cabin_active_ && volume == volume_)
+        if (selected == tuned_ && route == route_ && volume == volume_)
             return Result::ok;
 
         sdk::Context ctx(host);
-        const auto old_output = audible(tuned_, cabin_active_, volume_);
-        const auto new_output = audible(selected, cabin, volume);
+        const auto old_output = audible(tuned_, route_, volume_);
+        const auto new_output = audible(selected, route, volume);
         // Validate the target program before touching any gain. Degraded
         // snapshots must not turn into stale/current track claims.
         if (selected != tuned_ || (new_output && new_output != old_output)) {
@@ -337,7 +358,7 @@ private:
             !gain(ctx, *new_output, volume))
             return fault(host);
         tuned_ = selected;
-        cabin_active_ = cabin;
+        route_ = route;
         volume_ = volume;
         return Result::ok;
     }
@@ -348,7 +369,7 @@ private:
     void* host_context_ = nullptr;
     Selection tuned_;
     Selection hovered_;
-    bool cabin_active_ = false;
+    ReceiverRoute route_=ReceiverRoute::none;
     bool selector_open_ = false;
     float volume_ = 1.0F;
 };

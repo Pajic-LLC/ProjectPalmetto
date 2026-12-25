@@ -1,4 +1,5 @@
 #include "../game/palmetto/radio.hpp"
+#include "../game/palmetto/pinna_radio.hpp"
 
 #include <algorithm>
 #include <array>
@@ -438,6 +439,167 @@ void close_mutes_only_owned_programs() {
     CHECK(h.invalid_transport == 0 && h.binds == 2);
 }
 
+namespace pods=palmetto::pinna;
+pods::PlaybackContext foot_context() {
+    pods::PlaybackContext c;
+    c.scene=1;c.character={.available=true,.support=palmetto::Support::walkable};
+    c.owner=palmetto::ControlOwner::character;c.active=c.focused=c.radio_actions_available=true;
+    c.player_ears={91,92,true};
+    return c;
+}
+void acquire(pods::Inventory& inventory) {
+    CHECK(inventory.begin_scene(1)&&inventory.begin_frame(1));
+    const pods::WornObservation o{1,{1,3,7},44,{11,12,true},true};
+    const auto item=inventory.register_worn(o);
+    CHECK(item);
+    palmetto::NpcReaction npc(3);
+    const palmetto::ReactionEvent event{1,3,palmetto::ReactionStyle::kick_comic_recoil,.75F,0};
+    CHECK(npc.apply(event));
+    CHECK(inventory.authorize_drop(*item,{1,o.wearer,event,npc.phase(),true}));
+    const auto ground=inventory.observe_drop({1,*item,o.wearer,1,true,true});
+    CHECK(ground&&inventory.pickup(palmetto::UseTarget::pickup,*ground,{1,*ground,true,true,true,true,true,.25F}));
+}
+void shared_receiver_routes_without_transport() {
+    Host h;Controller r(catalog());expect_start(h,r);
+    using Route=radio::ReceiverRoute;
+    CHECK(r.tune(&h.api,0)==Result::ok);
+    CHECK(r.set_receiver_route(&h.api,Route::cabin)==Result::ok);
+    const auto writes=h.writes.size();
+    h.clock=84;
+    CHECK(r.set_receiver_route(&h.api,Route::personal)==Result::ok&&r.receiver_route()==Route::personal&&!r.cabin_active());
+    CHECK(r.current(&h.api)->program.program_frame==84&&r.current(&h.api)->requested_gain==1);
+    CHECK(h.writes.size()==writes&&h.binds==2&&h.relative_calls==2&&h.invalid_transport==0);
+    CHECK(r.set_receiver_route(&h.api,static_cast<Route>(255))==Result::invalid_receiver_route&&r.receiver_route()==Route::personal);
+    CHECK(h.writes.size()==writes);
+    CHECK(r.set_cabin_active(&h.api,true)==Result::ok&&r.cabin_active()&&h.writes.size()==writes);
+    CHECK(r.set_receiver_route(&h.api,Route::none)==Result::ok&&h.muted(1)&&r.tuned()==radio::Selection{0});
+}
+void owned_pair_pickup_hover_off_and_seamless_mount() {
+    Host h;Controller r(catalog());expect_start(h,r);
+    pods::Inventory inventory;acquire(inventory);
+    pods::Listener listener(inventory,r);
+    const auto foot=foot_context();
+    auto cabin=foot;cabin.character.attached=true;cabin.owner=palmetto::ControlOwner::vehicle;
+    using Route=radio::ReceiverRoute;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&r.receiver_route()==Route::none&&!listener.visual().worn());
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1));
+    CHECK(listener.preview(&h.api)->station==1&&!listener.personal_requested()&&!listener.visual().worn()&&h.writes.empty());
+    listener.cancel_selector();
+    CHECK(!r.tuned()&&inventory.owns_pair());
+    CHECK(listener.synchronize(&h.api,cabin)==Result::ok&&r.cabin_active());
+    CHECK(listener.open_selector(&h.api,cabin)&&listener.hover(0)&&listener.commit_selector(&h.api,cabin)==Result::ok);
+    CHECK(r.tuned()==radio::Selection{0}&&h.emitters[1].gain==1&&!listener.visual().worn());
+    h.clock=77;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&h.muted(1)&&!listener.personal_requested());
+    CHECK(r.tuned()==radio::Selection{0}&&r.current(&h.api)->program.program_frame==77);
+    CHECK(listener.open_selector(&h.api,foot)&&listener.preview(&h.api)->program.program_frame==77);
+    CHECK(h.muted(1)&&!listener.visual().worn());
+    CHECK(listener.commit_selector(&h.api,foot)==Result::ok&&listener.personal_requested());
+    const auto slotted=listener.visual();
+    CHECK(slotted.worn()&&slotted.pair==44&&slotted.binding(pods::EarSlot::left)==91&&slotted.binding(pods::EarSlot::right)==92);
+    CHECK(!slotted.binding(static_cast<pods::EarSlot>(255)));
+    const auto writes=h.writes.size();
+    h.clock=101;
+    CHECK(listener.synchronize(&h.api,cabin)==Result::ok&&r.cabin_active()&&!listener.visual().worn());
+    CHECK(h.writes.size()==writes&&listener.personal_requested());
+    h.clock=123;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&listener.visual().worn()&&h.writes.size()==writes);
+    CHECK(r.current(&h.api)->program.program_frame==123&&r.current(&h.api)->title=="Cue A2");
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1)&&listener.preview(&h.api)->program.program_frame==(h.clock+30)%200);
+    CHECK(r.tuned()==radio::Selection{0}&&h.writes.size()==writes);
+    listener.cancel_selector();
+    CHECK(r.tuned()==radio::Selection{0}&&listener.visual().worn());
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1)&&listener.commit_selector(&h.api,foot)==Result::ok);
+    CHECK(r.tuned()==radio::Selection{1}&&h.muted(1)&&h.emitters[2].gain==1&&h.writes.size()==writes+2);
+    CHECK(listener.visual().worn());
+    CHECK(listener.synchronize(&h.api,cabin)==Result::ok);
+    CHECK(listener.off(&h.api,cabin)==Result::ok&&!listener.visual().worn()&&!listener.personal_requested()&&inventory.owns_pair());
+    CHECK(!listener.visual().binding(pods::EarSlot::left)&&!listener.visual().binding(pods::EarSlot::right));
+    CHECK(r.tuned()==std::nullopt&&h.muted(1)&&h.muted(2));
+    h.clock+=49;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&r.receiver_route()==Route::none);
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1)&&listener.preview(&h.api)->program.program_frame==(h.clock+30)%200);
+    CHECK(h.binds==2&&h.relative_calls==2&&h.invalid_transport==0);
+}
+void personal_receiver_cancels_on_loss_and_missing_ears() {
+    Host h;Controller r(catalog());expect_start(h,r);
+    pods::Inventory inventory;acquire(inventory);
+    pods::Listener listener(inventory,r);
+    const auto foot=foot_context();auto cabin=foot;cabin.character.attached=true;cabin.owner=palmetto::ControlOwner::vehicle;
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(0)&&listener.commit_selector(&h.api,foot)==Result::ok);
+    const auto writes=h.writes.size();
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1));
+    CHECK(listener.commit_selector(&h.api,cabin)==Result::not_ready&&r.cabin_active()&&r.tuned()==radio::Selection{0});
+    CHECK(!listener.selector_open()&&h.writes.size()==writes&&!listener.visual().worn());
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&listener.visual().worn()&&h.writes.size()==writes);
+    auto no_ear=foot;no_ear.player_ears.right=no_ear.player_ears.left;
+    CHECK(listener.synchronize(&h.api,no_ear)==Result::ok&&h.muted(1)&&!listener.visual().worn());
+    CHECK(listener.personal_requested()&&!listener.open_selector(&h.api,no_ear));
+    h.clock+=43;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&listener.visual().worn()&&r.current(&h.api)->program.program_frame==43);
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(1));
+    auto lost=foot;lost.focused=false;
+    CHECK(listener.commit_selector(&h.api,lost)==Result::not_ready&&!listener.selector_open()&&!listener.visual().worn()&&h.muted(1));
+    CHECK(r.tuned()==radio::Selection{0}&&listener.personal_requested());
+    h.clock+=51;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&listener.visual().worn()&&r.current(&h.api)->program.program_frame==94);
+    h.fail_read=1;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&!listener.visual().worn()); // metadata unconfirmed, not claimed as mute
+    h.fail_read=0;
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&listener.visual().worn());
+    CHECK(listener.open_selector(&h.api,foot)&&listener.hover(std::nullopt));
+    CHECK(listener.commit_selector(&h.api,foot)==Result::ok&&!r.tuned()&&!listener.personal_requested()&&!listener.visual().worn()&&inventory.owns_pair());
+    CHECK(h.binds==2&&h.relative_calls==2&&h.invalid_transport==0);
+}
+void personal_receiver_refuses_missing_ownership_and_fault() {
+    Host h;Controller r(catalog());expect_start(h,r);
+    pods::Inventory inventory;CHECK(inventory.begin_scene(1));
+    pods::Listener listener(inventory,r);
+    const auto foot=foot_context();
+    CHECK(!listener.open_selector(&h.api,foot)&&!listener.visual().worn()&&h.writes.empty());
+    // A valid car radio remains usable without owning any Pinna Pods.
+    auto cabin=foot;cabin.character.attached=true;cabin.owner=palmetto::ControlOwner::vehicle;
+    CHECK(listener.open_selector(&h.api,cabin)&&listener.hover(0)&&listener.commit_selector(&h.api,cabin)==Result::ok);
+    CHECK(r.cabin_active()&&h.emitters[1].gain==1);
+    CHECK(listener.synchronize(&h.api,foot)==Result::ok&&h.muted(1)&&!listener.visual().worn());
+    // Independent eligible pair, same already bound bank. Host failure while
+    // removing the route cannot promise silence or keep a visual wearing claim.
+    Host h2;Controller r2(catalog());expect_start(h2,r2);pods::Inventory owned;acquire(owned);
+    pods::Listener personal(owned,r2);
+    CHECK(personal.open_selector(&h2.api,foot)&&personal.hover(0)&&personal.commit_selector(&h2.api,foot)==Result::ok);
+    h2.fail_control=1;auto lost=foot;lost.device_lost=true;
+    CHECK(personal.synchronize(&h2.api,lost)==Result::host_failure&&r2.state()==State::faulted&&!personal.visual().worn()&&owned.owns_pair());
+    CHECK(!personal.open_selector(&h2.api,foot)&&h2.binds==2&&h2.invalid_transport==0);
+}
+void stale_listener_never_cancels_current_controller_selector() {
+    Host h,wrong;Controller r(catalog());expect_start(h,r);
+    pods::Inventory inventory;acquire(inventory);
+    pods::Listener old(inventory,r);
+    auto foot=foot_context();
+    CHECK(old.open_selector(&h.api,foot)&&old.hover(1));
+    const auto before=h.writes.size();
+    auto invalid=foot;invalid.focused=false;
+    CHECK(old.synchronize(&wrong.api,invalid)==Result::unsupported_host);
+    CHECK(r.selector_open()&&r.hovered()==radio::Selection{1}&&h.writes.size()==before&&wrong.writes.empty());
+    CHECK(!old.selector_open()&&!old.visual().worn());
+    // Current owner retires the old selector, then opens a new one.
+    r.cancel_selector();
+    CHECK(old.open_selector(&h.api,foot)&&old.hover(0));
+    CHECK(inventory.begin_scene(2));
+    r.cancel_selector();CHECK(r.open_selector()&&r.hover(1));
+    auto new_scene=foot;new_scene.scene=2;
+    CHECK(old.synchronize(&h.api,new_scene)==Result::scene_not_owned);
+    CHECK(r.selector_open()&&r.hovered()==radio::Selection{1}&&h.writes.size()==before);
+    old.cancel_selector();
+    CHECK(r.selector_open()&&r.hovered()==radio::Selection{1});
+    // A prior selected personal visual/accessory intent is also invalid the
+    // instant the inventory scene changes, even before the next sync.
+    Host h2;Controller r2(catalog());expect_start(h2,r2);
+    pods::Inventory other;acquire(other);pods::Listener wearing(other,r2);
+    CHECK(wearing.open_selector(&h2.api,foot)&&wearing.hover(0)&&wearing.commit_selector(&h2.api,foot)==Result::ok);
+    CHECK(wearing.visual().worn()&&wearing.personal_requested());
+    CHECK(other.begin_scene(2)&&other.owns_pair()&&!wearing.visual().worn()&&!wearing.personal_requested());
+}
 }  // namespace
 
 int main() {
@@ -459,5 +621,10 @@ int main() {
     gain_failure_faults_both_muted();
     no_control_of_program_that_disappeared();
     close_mutes_only_owned_programs();
-    std::cout << "18/18 synthetic radio scenarios passed\n";
+    shared_receiver_routes_without_transport();
+    owned_pair_pickup_hover_off_and_seamless_mount();
+    personal_receiver_cancels_on_loss_and_missing_ears();
+    personal_receiver_refuses_missing_ownership_and_fault();
+    stale_listener_never_cancels_current_controller_selector();
+    std::cout << "23/23 synthetic radio scenarios passed\n";
 }
