@@ -317,3 +317,56 @@ The source does not contain a trace writer or include any observer by default.
 It passes an immutable intent plus actual SDK dispatch/reaction receipt only
 once per confirmed fixed update, for an isolated neutral fixture, not private
 scene tracing. Do not add the generated header or trace to Git.
+
+
+## Real-scene admission and radio ownership correction
+
+`SceneSpec::neutral_fixture=true` is legal only for the exact public neutral
+UUID role fixture, no imported rig/inspected timing or media and an actual SDK
+`no_animation` observation. Only that explicitly unrigged fixture may use the
+synthetic default timing and comic overlap envelope. Actual private stages set
+`neutral_fixture=false` and require independently reviewed rig geometry, actual
+cooked catalog (including tap/release/quick-box and matched static anticipation
+pose pair), actual initial animation index/name/duration readback, and reviewed
+clip marker durations matching the configured rate-one tick timing. This source
+cannot itself certify private authoring/visual evidence; the private intake
+must supply it. Actual geometry/marker proof does not establish contact.
+
+For real-stage contextual interactions, additionally require an explicit
+`InteractionProfile` with reviewed game-only radius/vertical overlap envelope
+and actual reviewed actor plus each authored NPC capsule height/radius. The
+module verifies those against live SDK reads and rechecks during fixed updates;
+profile drift or unavailable LOS/readback cancels contextual targeting rather
+than allowing a generic bubble. No real-scene synthetic fallback. A real stage
+may instead explicitly set `disable_interactions=true` and leave the profile
+empty: this permits reviewed movement, camera and vehicle testing only, with
+no focus target, boxing, charged kick or NPC reaction. That interim configuration
+is not a complete requested playtest. Missing or conflicting configuration fails
+closed on module start. Actual collision and native visual/contact acceptance
+remain separate, even with a reviewed game overlap profile.
+
+The module exposes `ContextIntent::strike_actions_available` and
+`vehicle_entry_available` as current readiness data, not a visual HUD. Vehicle
+entry candidate is distance-checked against actual current carrier seat anchor;
+engine attachment still performs its own authoritative eligibility checks.
+
+Radio module adapter preserves existing owned station/cabin state if an
+attempted new target's metadata is temporarily unavailable. It never disables
+and loses ownership while the old station may remain audible. A genuine
+mutating/host failure triggers best-effort close/mute in the writable callback,
+with explicit unconfirmed silence on failure. VICE's actual `on_stop` callback
+is read-only; release local state without claiming or attempting host control
+writes there. Writable focus/update/device-loss cancellation neutralizes known
+actor/vehicle and owned radio. A real teardown must own scene lifecycle.
+Malformed undersized Event and Frame records reject access. Optional exact
+reviewed #3 radio source port regression is a separate synthetic test:
+
+```sh
+c++ -std=c++23 -DNDEBUG -Wall -Wextra -Wpedantic -Werror -O2 -Igame \
+  -I/path/to/verified/VICE/engine/runtime/include \
+  tests/radio_port_tests.cpp -o build/radio_port_tests
+./build/radio_port_tests
+```
+
+It requires the actual reviewed `radio.hpp` in the combined source tree; there
+is no fake controller fallback. Test audio program snapshots are synthetic only.

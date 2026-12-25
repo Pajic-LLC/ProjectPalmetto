@@ -22,6 +22,15 @@ inline std::optional<sdk::EntityId> parse_uuid(std::string_view text) noexcept {
 }
 struct RadioCueSpec {std::string_view entity,title,creator;};
 struct RadioStationSpec {std::string_view output,label;std::span<const RadioCueSpec> cues;std::uint64_t initial_phase=0;};
+struct CapsuleGeometry {float height=0,radius=0;};
+struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};};
+inline bool valid_capsule(CapsuleGeometry capsule) noexcept {
+    return std::isfinite(capsule.height)&&std::isfinite(capsule.radius)&&capsule.radius>0&&capsule.height>2*capsule.radius&&capsule.height<=20;
+}
+inline bool matches_capsule(const sdk::CharacterSnapshot& actual,CapsuleGeometry expected) noexcept {
+    return actual.size>=sizeof(actual)&&valid_capsule(expected)&&std::isfinite(actual.height)&&std::isfinite(actual.radius)&&
+        std::abs(actual.height-expected.height)<0.0001F&&std::abs(actual.radius-expected.radius)<0.0001F;
+}
 struct SceneSpec {
     // Seven world roles; optional radio has no media or fabricated receiver.
     std::string_view project,environment,spawn,actor,camera,vehicle;
@@ -29,7 +38,8 @@ struct SceneSpec {
     std::string_view existing_radio_probe{};
     std::span<const RadioStationSpec> own_radio{};
     std::span<const NamedClip> cooked_rig{};
-    bool reviewed_static_charge_pair=false,require_fresh_spawn=true,require_camera_collision=true;
+    bool neutral_fixture=false,disable_interactions=false,reviewed_rig_geometry=false,reviewed_static_charge_pair=false,require_fresh_spawn=true,require_camera_collision=true;
+    std::optional<InteractionProfile> interaction;
     sdk::Vector3 seat_anchor{},exit_anchor{},cabin_eye{};
     float mount_reach=0,exit_speed=0,exit_drop=0,actor_eye_height=0,model_forward_yaw_offset=0;
     std::optional<StrikeParameters> inspected_timing;
@@ -56,7 +66,23 @@ inline std::optional<SceneRoles> resolve_roles(const SceneSpec& spec) noexcept {
        !std::isfinite(spec.mount_reach)||spec.mount_reach<=0||!std::isfinite(spec.exit_speed)||spec.exit_speed<0||
        !std::isfinite(spec.exit_drop)||spec.exit_drop<0||!std::isfinite(spec.actor_eye_height)||spec.actor_eye_height<=0||!std::isfinite(spec.model_forward_yaw_offset)||std::abs(spec.model_forward_yaw_offset)>3.141593F)return std::nullopt;
     if(spec.inspected_timing&&!valid(*spec.inspected_timing))return std::nullopt;
+    if(spec.disable_interactions&&spec.interaction)return std::nullopt;
+    if(spec.interaction&&(!spec.interaction->reviewed_geometry||!std::isfinite(spec.interaction->radius)||
+        !std::isfinite(spec.interaction->vertical)||spec.interaction->radius<=0||spec.interaction->radius>9||
+        spec.interaction->vertical<=0||spec.interaction->vertical>5||!valid_capsule(spec.interaction->actor)))return std::nullopt;
+    if(spec.interaction)for(unsigned n=0;n<spec.npcs.size();++n){const auto shape=spec.interaction->npcs[n];
+        if(spec.npcs[n].empty()?(shape.height!=0||shape.radius!=0):!valid_capsule(shape))return std::nullopt;
+    }
     return result;
+}
+inline bool exact_neutral_fixture(const SceneSpec& s) noexcept {
+    return s.neutral_fixture&&!s.disable_interactions&&!s.reviewed_rig_geometry&&!s.reviewed_static_charge_pair&&!s.interaction&&s.cooked_rig.empty()&&!s.inspected_timing&&
+        s.own_radio.empty()&&s.existing_radio_probe.empty()&&s.require_fresh_spawn&&
+        s.project=="a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d"&&s.environment=="209a209f-3796-5790-9afc-7861030106e1"&&
+        s.spawn=="957dbcc9-1c9a-5ed4-8c43-3f3f370b854e"&&s.actor=="01e897f3-5206-5707-b6e6-c01b5f54ad8c"&&
+        s.camera=="67ce813c-4e59-58e1-a058-ef7ba68e0086"&&s.vehicle=="68614905-9e75-5be5-b366-1275686b8409"&&
+        s.npcs[0]=="6c46d2e3-0279-5271-91b1-53f4b75fda68"&&s.npcs[1]=="de4b9dd6-a7e9-5efd-b38d-3e38a979858a"&&
+        std::all_of(s.npcs.begin()+2,s.npcs.end(),[](auto id){return id.empty();});
 }
 inline bool read_spatial(sdk::Context& context,sdk::EntityId id,sdk::EntitySnapshot& out) noexcept {
     if(!vice_bridge::present(id)||context.read_entity(id,out)!=sdk::Result::success||out.size<sizeof(out)||

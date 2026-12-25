@@ -55,7 +55,7 @@ def fixture():
     files['palmetto-neutral.viceproj']=f'vice-project 1\nid {PROJECT}\nname "Palmetto neutral mechanics fixture"\ngame_name "Palmetto neutral fixture"\ngame_target "palmetto-neutral"\nassets "assets"\nstartup_world "worlds/neutral.vworld"\n'
     files['neutral-role-receipt.json']=json.dumps({'schema_version':1,'project_uuid':str(PROJECT), 'roles':roles,
         'render_material_role':'neutral-scenery','material_mode':'original vertex colors only', 'radio_program':None,
-        'native_ready':False,'source_only':True,'assets':'original generated neutral primitives'},sort_keys=True,indent=2)+'\n'
+        'neutral_fixture':True,'native_ready':False,'source_only':True,'assets':'original generated neutral primitives'},sort_keys=True,indent=2)+'\n'
     return files,roles
 
 def stage(output, native_pad=None):

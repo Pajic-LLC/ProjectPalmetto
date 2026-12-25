@@ -34,6 +34,10 @@ public:
     // Candidate names are semantic labels only, not a visual acceptance or
     // bundling of the source rig. Missing/ambiguous catalog entries fail closed.
     double kick_duration_seconds() const noexcept {return kick_duration_;}
+    std::optional<std::array<double,3>> contextual_clip_durations() const noexcept {
+        if(!tap_||!release_||!quick_box_)return std::nullopt;
+        return std::array<double,3>{tap_->duration_seconds,release_->duration_seconds,quick_box_->duration_seconds};
+    }
     static std::optional<CandidateRigProfile> from_cooked_catalog(std::span<const NamedClip> catalog) noexcept {
         if(catalog.empty()||catalog.size()>256)return std::nullopt;
         for(std::size_t i=0;i<catalog.size();++i){

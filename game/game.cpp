@@ -21,13 +21,13 @@ bool start(void* state,const sdk::HostApi* host) noexcept {
     try{return static_cast<Runtime*>(state)->start(host);}catch(...){error(host);return false;}
 }
 void event(void* state,const sdk::HostApi* host,const sdk::Event* value) noexcept {
-    if(state&&host&&value)static_cast<Runtime*>(state)->event(host,*value);
+    if(state&&host&&value&&value->size>=sizeof(sdk::Event))static_cast<Runtime*>(state)->event(host,*value);
 }
 void update(void* state,const sdk::HostApi* host,double delta) noexcept {
     if(state&&host)static_cast<Runtime*>(state)->update(host,delta);
 }
 void frame(void* state,const sdk::HostApi*,sdk::Frame* value) noexcept {
-    if(state&&value)static_cast<Runtime*>(state)->frame(*value);
+    if(state&&value&&value->size>=offsetof(sdk::Frame,clear_color)+sizeof(sdk::Color))static_cast<Runtime*>(state)->frame(*value);
 }
 void stop(void* state,const sdk::HostApi* host) noexcept {
     if(state&&host)static_cast<Runtime*>(state)->stop(host);

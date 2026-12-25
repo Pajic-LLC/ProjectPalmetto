@@ -54,6 +54,7 @@ class RuntimeModule {
     float yaw_=0,pitch_=0;
     std::chrono::steady_clock::time_point last_update_{};
     bool pause_pending_=false;
+    float interaction_radius_=0,interaction_vertical_=0;bool interactions_enabled_=false;
     ContextHint last_hint_=ContextHint::unavailable;
     static const char* hint(ContextHint h) noexcept {
         switch(h){
@@ -127,17 +128,47 @@ public:
         if(started_||!host)return false;
         sdk::Context context(host);ids_=resolve_roles(spec_);
         if(!ids_||!validate_scene(context,spec_,*ids_)){context.log(sdk::LogLevel::error,"Palmetto: required authored role/physics/camera binding unavailable.");return false;}
-        if(!spec_.cooked_rig.empty()){
+        sdk::AnimationSnapshot actual_rig{};const auto rig_read=context.read_animation(ids_->actor,actual_rig);
+        if(spec_.neutral_fixture){
+            if(!exact_neutral_fixture(spec_)||rig_read!=sdk::Result::no_animation){context.log(sdk::LogLevel::error,"Palmetto: synthetic tuning allowed only on exact unrigged neutral fixture.");return false;}
+            interaction_radius_=2.0F;interaction_vertical_=1.5F;interactions_enabled_=true;
+        }else{
+            // A real supplied scene is never allowed to use generic neutral
+            // overlap or synthetic animation timing, even with valid roles.
+            if(!spec_.reviewed_rig_geometry||(!spec_.interaction&&!spec_.disable_interactions)||(spec_.interaction&&!spec_.interaction->reviewed_geometry)||!spec_.inspected_timing||
+               rig_read!=sdk::Result::success||actual_rig.size<sizeof(actual_rig)||!actual_rig.node_count||!actual_rig.part_count){
+                context.log(sdk::LogLevel::error,"Palmetto: reviewed rig, geometry and timing required for real scene.");return false;}
             rig_=CandidateRigProfile::from_cooked_catalog(spec_.cooked_rig);
-            if(!rig_||!spec_.inspected_timing){context.log(sdk::LogLevel::error,"Palmetto: rig catalog and reviewed timing required; no guessed animation.");return false;}
+            const auto durations=rig_?rig_->contextual_clip_durations():std::nullopt;
+            const auto& tuning=*spec_.inspected_timing;
+            const auto ticks=[](double d){return std::lround(d*120.0);};
+            if(!rig_||!durations||!rig_->charge_blend(spec_.reviewed_static_charge_pair).configured||
+               ticks((*durations)[0])!=tuning.tap.windup_ticks+1+tuning.tap.recovery_ticks||
+               ticks((*durations)[1])!=tuning.kick.windup_ticks+1+tuning.kick.recovery_ticks||
+               ticks((*durations)[2])!=tuning.punch_windup+1+tuning.punch_recovery){
+                context.log(sdk::LogLevel::error,"Palmetto: explicit static pose, clip variants and matched inspected timing required.");return false;}
+            const auto end=std::find(std::begin(actual_rig.clip_name),std::end(actual_rig.clip_name),'\0');
+            if(end==std::end(actual_rig.clip_name)||!std::isfinite(actual_rig.duration))return false;
+            const std::string_view name(actual_rig.clip_name,static_cast<std::size_t>(end-actual_rig.clip_name));
+            if(std::none_of(spec_.cooked_rig.begin(),spec_.cooked_rig.end(),[&](const auto& entry){return entry.index==actual_rig.clip&&entry.name==name&&std::abs(entry.duration_seconds-actual_rig.duration)<0.0001;})){
+                context.log(sdk::LogLevel::error,"Palmetto: live initial animation does not match verified cooked catalog.");return false;}
+            if(spec_.interaction){
+                const auto shape_matches=[&](sdk::EntityId id,CapsuleGeometry expected){sdk::CharacterSnapshot actual{};return context.read_character(id,actual)==sdk::Result::success&&matches_capsule(actual,expected);};
+                if(!shape_matches(ids_->actor,spec_.interaction->actor))return false;
+                for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n])&&!shape_matches(ids_->npcs[n],spec_.interaction->npcs[n]))return false;
+                interaction_radius_=spec_.interaction->radius;interaction_vertical_=spec_.interaction->vertical;interactions_enabled_=true;
+            }else{
+                interactions_enabled_=false;
+                context.log(sdk::LogLevel::warning,"Palmetto private movement-only stage: NPC interaction geometry unqualified; focus and strikes disabled.");
+            }
         }
         session_.emplace(Parameters{},spec_.inspected_timing.value_or(StrikeParameters{}));
         for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n]))npc_[n].emplace(n+1);
-        if(!radio_.start(host,spec_,*ids_)){radio_.stop(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
+        if(!radio_.start(host,spec_,*ids_)){radio_.close_writable(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
         last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
     }
     void event(const sdk::HostApi* host,const sdk::Event& e) noexcept {
-        if(!started_||!host)return;
+        if(!started_||!host||e.size<sizeof(sdk::Event))return;
         sdk::Context c(host);keyboard_.event(e);
         if(e.kind==sdk::EventKind::window_focus_changed){window_focus_=(e.flags&1U)!=0;if(!window_focus_)cancel(host,c);}
         if(e.kind==sdk::EventKind::mouse_move&&window_focus_&&std::isfinite(e.delta_x)&&std::isfinite(e.delta_y)&&!prior_pad_){
@@ -159,7 +190,8 @@ public:
         reported_bad_tick_=false;
         sdk::EntitySnapshot actor{},vehicle{};sdk::VehicleSnapshot v{};
         if(!read_spatial(c,ids_->actor,actor)){cancel(host,c);return;}
-        const bool candidate=read_spatial(c,ids_->vehicle,vehicle)&&vehicle.region==actor.region&&c.read_vehicle(ids_->vehicle,v)==sdk::Result::success&&v.size>=sizeof(v);
+        bool candidate=read_spatial(c,ids_->vehicle,vehicle)&&vehicle.region==actor.region&&c.read_vehicle(ids_->vehicle,v)==sdk::Result::success&&v.size>=sizeof(v);
+        if(candidate){const auto anchor=rotated(vehicle.rotation,spec_.seat_anchor);candidate=std::hypot(vehicle.position[0]+anchor.x-actor.position[0],vehicle.position[1]+anchor.y-actor.position[1],vehicle.position[2]+anchor.z-actor.position[2])<=spec_.mount_reach;}
         auto obs=vice_bridge::observe(c,ids_->actor,candidate);
         if(!usable(obs.game)||(obs.game.attached&&!vice_bridge::equal(obs.carrier,ids_->vehicle))){cancel(host,c);return;}
         auto k=keyboard_.consume(obs.game.attached,true);PadIntent p{};
@@ -170,16 +202,22 @@ public:
         if(prior_pad_&&!p.radio_owns_input){yaw_=wrap_angle(yaw_+p.look.x*0.025F);pitch_=std::clamp(pitch_+p.look.z*0.02F,-0.7F,0.7F);}
         actions.movement.move=world_move(actions.movement.move,yaw_);
         FocusCandidates candidates{};NpcOverlaps overlaps{};
+        bool interactions_now=interactions_enabled_;
+        if(interactions_now&&spec_.interaction){sdk::CharacterSnapshot current{};interactions_now=c.read_character(ids_->actor,current)==sdk::Result::success&&matches_capsule(current,spec_.interaction->actor);}
+        if(!interactions_enabled_)actions.focus_held=false;
+        if(!interactions_now)actions.b_pressed=false;
+
         std::array<std::optional<sdk::EntitySnapshot>,8> actual_npc{};
         for(unsigned n=0;n<npc_.size();++n)if(npc_[n]){
-            (void)npc_[n]->step();sdk::EntitySnapshot e{};if(!read_spatial(c,ids_->npcs[n],e)||e.region!=actor.region)continue;
+            (void)npc_[n]->step();sdk::EntitySnapshot e{};if(!interactions_now||!read_spatial(c,ids_->npcs[n],e)||e.region!=actor.region)continue;
+            if(spec_.interaction){sdk::CharacterSnapshot observed{};if(c.read_character(ids_->npcs[n],observed)!=sdk::Result::success||!matches_capsule(observed,spec_.interaction->npcs[n]))continue;}
             actual_npc[n]=e;
             const Planar relative{static_cast<float>(e.position[0]-actor.position[0]),static_cast<float>(e.position[2]-actor.position[2])};
             const bool visible=line_of_sight(c,actor,e);
             candidates[n]={n+1,relative,true,visible};
-            // Fictional game interaction bubble in the neutral fixture only;
-            // actual contact/hit geometry stays a game acceptance task.
-            overlaps[n]={n+1,visible&&magnitude(relative)<=2.0F&&std::abs(e.position[1]-actor.position[1])<1.5,npc_[n]->accepts_reaction()};
+            // Fictional reviewed interaction envelope for real stage, otherwise
+            // exact neutral-only synthetic bubble; never physical hit detection.
+            overlaps[n]={n+1,visible&&magnitude(relative)<=interaction_radius_&&std::abs(e.position[1]-actor.position[1])<interaction_vertical_,npc_[n]->accepts_reaction()};
         }
         auto out=session_->step(actions,obs.game,view_forward(yaw_),candidates,overlaps);
         if(out.focus.target){const auto target_yaw=std::atan2(out.focus.relative.x,out.focus.relative.z);yaw_=wrap_angle(yaw_+std::clamp(wrap_angle(target_yaw-yaw_),-0.04F,0.04F));}
@@ -231,11 +269,18 @@ public:
         if(out.hint!=last_hint_){last_hint_=out.hint;c.log(sdk::LogLevel::info,hint(out.hint));}
     }
     void frame(sdk::Frame& f) noexcept {
+        if(f.size<offsetof(sdk::Frame,clear_color)+sizeof(sdk::Color))return;
         f.clear_color={0.07F,0.10F,0.14F,1};
         // Frame callback is read-only. A long silent fixed-tick gap marks input
         // for cancellation at next writable update; no engine time is changed.
         if(started_&&std::chrono::steady_clock::now()-last_update_>std::chrono::seconds(1))pause_pending_=true;
     }
-    void stop(const sdk::HostApi* host) noexcept {if(!host)return;sdk::Context c(host);if(started_)cancel(host,c);radio_.stop(host);started_=false;session_.reset();}
+    void stop(const sdk::HostApi*) noexcept {
+        // VICE GameModuleLifecycle::stop callback is read-only. Do not issue
+        // control writes here. The writable cancel path and host teardown own them.
+        if(session_)session_->cancel_input();
+        keyboard_.reset(false);(void)pad_.step({},false,false,false);prior_pad_=false;
+        radio_.release_after_stop();started_=false;session_.reset();rig_.reset();
+    }
 };
 } // namespace palmetto

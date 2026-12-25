@@ -4,7 +4,7 @@
 // NEW neutral source fixture IDs only. Private staging must generate its own
 // binding header after explicit scene admission. Never put private IDs here.
 inline palmetto::SceneSpec palmetto_scene_spec() noexcept {
-    palmetto::SceneSpec s{};
+    palmetto::SceneSpec s{};s.neutral_fixture=true;
     s.project="a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d";
     s.environment="209a209f-3796-5790-9afc-7861030106e1";
     s.spawn="957dbcc9-1c9a-5ed4-8c43-3f3f370b854e";
