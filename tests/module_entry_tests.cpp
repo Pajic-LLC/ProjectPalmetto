@@ -10,10 +10,10 @@ extern "C" bool vice_game_module_load(std::uint32_t,const sdk::HostApi*,sdk::Mod
 struct MockHost {
     sdk::HostApi api{};SceneRoles roles=*resolve_roles(palmetto_scene_spec());
     std::array<sdk::EntitySnapshot,7> objects{};sdk::CharacterAttachmentSnapshot attachment{};sdk::VehicleSnapshot vehicle{};
-    bool attach_ok=true,detach_ok=false,ray_ok=true,entity_bad=false,has_rig=false;
+    bool attach_ok=true,detach_ok=false,ray_ok=true,entity_bad=false,has_rig=false,npc_grounded=true,npc_attached=false;
     float actor_height=1.5F,actor_radius=.31F;
     unsigned player_commands=0,positive_jumps=0,drive_commands=0,brake_commands=0,attach_calls=0,detach_calls=0,camera_calls=0,first_person_calls=0;
-    unsigned npc_nonzero[2]{};std::string hint;std::uint64_t ticks=29;float last_throttle=0;
+    unsigned npc_nonzero[2]{};float npc_last_motion[2]{};unsigned npc_zero[2]{};std::string hint;std::uint64_t ticks=29;float last_throttle=0;
     MockHost(){
         api.context=this;
         const auto set=[&](unsigned n,sdk::EntityId id,std::uint32_t flags,double x,double z){auto& e=objects[n];e.id=id;e.flags=flags;e.region=1;e.fidelity=2;e.position[0]=x;e.position[2]=z;};
@@ -25,13 +25,13 @@ struct MockHost {
             return sdk::Result::not_found;};
         api.read_character=[](void* p,sdk::EntityId id,sdk::CharacterSnapshot* out) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.actor)&&!vice_bridge::equal(id,h.roles.npcs[0])&&!vice_bridge::equal(id,h.roles.npcs[1]))return sdk::Result::no_character;
-            *out={};out->height=vice_bridge::equal(id,h.roles.actor)?h.actor_height:1.4F;out->radius=vice_bridge::equal(id,h.roles.actor)?h.actor_radius:.29F;out->ground_state=vice_bridge::equal(id,h.roles.actor)&&h.attachment.attached?sdk::CharacterGroundState::unsupported:sdk::CharacterGroundState::grounded;return sdk::Result::success;};
+            *out={};out->height=vice_bridge::equal(id,h.roles.actor)?h.actor_height:1.4F;out->radius=vice_bridge::equal(id,h.roles.actor)?h.actor_radius:.29F;out->ground_state=(vice_bridge::equal(id,h.roles.actor)&&h.attachment.attached)||(!h.npc_grounded&&vice_bridge::equal(id,h.roles.npcs[0]))?sdk::CharacterGroundState::unsupported:sdk::CharacterGroundState::grounded;return sdk::Result::success;};
         api.read_character_attachment=[](void* p,sdk::EntityId id,sdk::CharacterAttachmentSnapshot* out) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(vice_bridge::equal(id,h.roles.actor)){*out=h.attachment;return sdk::Result::success;}
-            if(vice_bridge::equal(id,h.roles.npcs[0])||vice_bridge::equal(id,h.roles.npcs[1])){*out={};return sdk::Result::success;}return sdk::Result::no_character;};
+            if(vice_bridge::equal(id,h.roles.npcs[0])||vice_bridge::equal(id,h.roles.npcs[1])){*out={};if(h.npc_attached&&vice_bridge::equal(id,h.roles.npcs[0])){out->attached=1;out->carrier=h.roles.vehicle;}return sdk::Result::success;}return sdk::Result::no_character;};
         api.control_character=[](void* p,sdk::EntityId id,sdk::Vector3 v,float jump) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(vice_bridge::equal(id,h.roles.actor)){++h.player_commands;if(jump>0)++h.positive_jumps;return h.attachment.attached?sdk::Result::attached:sdk::Result::success;}
-            for(unsigned i=0;i<2;++i)if(vice_bridge::equal(id,h.roles.npcs[i])){if(std::hypot(v.x,v.z)>0)++h.npc_nonzero[i];return sdk::Result::success;}
+            for(unsigned i=0;i<2;++i)if(vice_bridge::equal(id,h.roles.npcs[i])){h.npc_last_motion[i]=std::hypot(v.x,v.z);if(h.npc_last_motion[i]>0)++h.npc_nonzero[i];else ++h.npc_zero[i];return sdk::Result::success;}
             return sdk::Result::no_character;};
         api.read_vehicle=[](void* p,sdk::EntityId id,sdk::VehicleSnapshot* out) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;*out=h.vehicle;return sdk::Result::success;};
@@ -120,7 +120,7 @@ SceneSpec real_spec(bool enabled){
       NamedClip{"Tail_Kick_Anticipate_Low",12,.25},NamedClip{"Tail_Kick_Anticipate_Full",13,.25},NamedClip{"Tail_Kick_Tap",15,1.0},NamedClip{"Tail_Kick_Release",16,1.12},NamedClip{"Box_Quick",17,.74}};
     auto spec=palmetto_scene_spec();spec.neutral_fixture=false;spec.reviewed_rig_geometry=true;spec.reviewed_static_charge_pair=true;spec.cooked_rig=catalog;
     StrikeParameters t;t.tap={50,69,120};t.kick={30,103,134};t.punch_windup=28;t.punch_recovery=60;t.punch_cooldown=89;spec.inspected_timing=t;
-    if(enabled){InteractionProfile p{};p.reviewed_geometry=true;p.radius=1.9F;p.vertical=1;p.actor={1.5F,.31F};p.npcs[0]=p.npcs[1]={1.4F,.29F};spec.interaction=p;}
+    if(enabled){InteractionProfile p{};p.reviewed_geometry=true;p.radius=1.25F;p.vertical=.15F;p.window={true,.8F,.22F,.25F};p.actor={1.5F,.31F};p.npcs[0]=p.npcs[1]={1.4F,.29F};spec.interaction=p;}
     else spec.disable_interactions=true;
     return spec;
 }
@@ -137,11 +137,70 @@ void test_real_scene_no_synthetic_fallback_and_disabled_interactions(){
     intermediate.stop(&h.api);
 }
 void test_verified_real_interaction_profile_and_drift(){
-    MockHost h;h.has_rig=true;auto spec=real_spec(true);auto bad=spec;bad.interaction->actor.height=1.8F;RuntimeModule wrong(bad);CHECK(!wrong.start(&h.api));
+    MockHost h;h.has_rig=true;auto spec=real_spec(true);auto uncalibrated=spec;uncalibrated.interaction->window.reviewed_native_dummy_calibration=false;RuntimeModule no_native_receipt(uncalibrated);CHECK(!no_native_receipt.start(&h.api));auto bad=spec;bad.interaction->actor.height=1.8F;RuntimeModule wrong(bad);CHECK(!wrong.start(&h.api));
     RuntimeModule allowed(spec);CHECK(allowed.start(&h.api));key_direct(allowed,h,sdk::Key::f,true);key_direct(allowed,h,sdk::Key::space,true);allowed.update(&h.api,fixed_tick);
     h.actor_height=1.8F;allowed.update(&h.api,fixed_tick);key_direct(allowed,h,sdk::Key::space,false);h.actor_height=1.5F;
     for(unsigned n=0;n<150;++n){allowed.update(&h.api,fixed_tick);}CHECK(h.npc_nonzero[0]==0&&h.npc_nonzero[1]==0);
     allowed.stop(&h.api);
+}
+void test_current_authored_facing_and_dummy_spacing(){
+    MockHost h;auto a=h.objects[2],d=h.objects[5];
+    const InteractionWindow w{true,.8F,.22F,.25F};
+    d.position[2]=1.0;CHECK(actual_game_dummy_window(a,d,w,1.25F,.15F,0,true,true));
+    auto reject=[&](sdk::EntitySnapshot target){CHECK(!actual_game_dummy_window(a,target,w,1.25F,.15F,0,true,true));};
+    d.position[2]=.7;reject(d);d.position[2]=1.5;reject(d);d.position[2]=-1.0;reject(d);
+    d.position[2]=1.0;d.position[0]=.3;reject(d);d.position[2]=.81;d.position[0]=.21;reject(d); // generic synthetic heading bound
+    d.position[0]=0;d.position[2]=1.0;d.position[1]=.2;reject(d);d.position[1]=0;d.region=2;reject(d);d.region=1;
+    CHECK(!actual_game_dummy_window(a,d,w,1.25F,.15F,0,false,true));
+    CHECK(!actual_game_dummy_window(a,d,w,1.25F,.15F,0,true,false));
+    a.rotation[1]=.70710678F;a.rotation[3]=.70710678F;reject(d); // camera request cannot rotate readback
+    d.position[2]=0;d.position[0]=1.0;CHECK(actual_game_dummy_window(a,d,w,1.25F,.15F,0,true,true));
+    a.scale[0]=2;reject(d);a.scale[0]=1;a.rotation[0]=.1F;reject(d);
+}
+void test_real_synthetic_dummy_one_shot_and_negative_geometry(){
+    const auto exercise=[](double x,double z,double y,bool ray,bool positive,bool grounded=true,bool attached=false){
+#if defined(PALMETTO_SYNTHETIC_SMOKE_OBSERVER)
+        interaction_test_accepted_events=0;
+#endif
+        MockHost h;h.has_rig=true;h.objects[5].position[0]=x;h.objects[5].position[1]=y;h.objects[5].position[2]=z;
+        h.ray_ok=ray;h.npc_grounded=grounded;h.npc_attached=attached;auto spec=real_spec(true);RuntimeModule m(spec);CHECK(m.start(&h.api));
+        key_direct(m,h,sdk::Key::f,true);m.update(&h.api,fixed_tick);
+        key_direct(m,h,sdk::Key::space,true);m.update(&h.api,fixed_tick);
+        key_direct(m,h,sdk::Key::space,false);m.update(&h.api,fixed_tick);
+        for(unsigned i=0;i<250;++i)m.update(&h.api,fixed_tick);
+        CHECK((h.npc_nonzero[0]>0)==positive&&h.npc_nonzero[1]==0);
+        const auto previous=h.npc_nonzero[0];for(unsigned i=0;i<140;++i)m.update(&h.api,fixed_tick);
+        CHECK(h.npc_nonzero[0]==previous); // reaction expired; no repeated strike for an input edge
+#if defined(PALMETTO_SYNTHETIC_SMOKE_OBSERVER)
+        CHECK(interaction_test_accepted_events==(positive?1U:0U));
+#endif
+        m.stop(&h.api);
+    };
+    exercise(0,1.0,0,true,true);exercise(0,.7,0,true,false);
+    exercise(0,1.5,0,true,false);exercise(.3,1.0,0,true,false);
+    exercise(0,-1.0,0,true,false);exercise(0,1.0,.2,true,false);
+    exercise(0,1.0,0,false,false);exercise(0,1.0,0,true,false,false);exercise(0,1.0,0,true,false,true,true);
+}
+void test_lost_geometry_clears_owned_dummy_motion(){
+    for(bool region_drift:{false,true}){
+        MockHost h;h.has_rig=true;h.objects[5].position[2]=1.0;
+        RuntimeModule m(real_spec(true));CHECK(m.start(&h.api));
+        key_direct(m,h,sdk::Key::f,true);m.update(&h.api,fixed_tick);
+        key_direct(m,h,sdk::Key::space,true);m.update(&h.api,fixed_tick);
+        key_direct(m,h,sdk::Key::space,false);m.update(&h.api,fixed_tick);
+        for(unsigned i=0;i<200&&!h.npc_nonzero[0];++i)m.update(&h.api,fixed_tick);
+        CHECK(h.npc_last_motion[0]>0);
+        if(region_drift)h.objects[5].region=2;else h.actor_height=1.8F;
+        m.update(&h.api,fixed_tick);CHECK(h.npc_last_motion[0]==0&&h.npc_zero[0]>0);
+        const auto zero_count=h.npc_zero[0];h.npc_attached=true;
+        m.update(&h.api,fixed_tick);CHECK(h.npc_zero[0]==zero_count);
+        m.stop(&h.api);
+    }
+    // A movement-only stage never owns any dummy motion.
+    MockHost h;h.has_rig=true;RuntimeModule intermediate(real_spec(false));CHECK(intermediate.start(&h.api));
+    for(unsigned n=0;n<10;++n)intermediate.update(&h.api,fixed_tick);
+    CHECK(h.npc_zero[0]==0&&h.npc_nonzero[0]==0);
+    intermediate.stop(&h.api);
 }
 void test_read_only_stop_and_payload_sizes(){
     Module m;m.start();sdk::Event invalid{};invalid.size=1;invalid.kind=sdk::EventKind::key;invalid.code=static_cast<std::uint32_t>(sdk::Key::space);invalid.flags=1;
@@ -155,6 +214,6 @@ void test_trace_native_field_mapping(){
     const auto p=map_existing_native_pad(Native{});CHECK(p.connected&&p.a&&p.b&&p.y&&p.view&&p.radio_hold&&p.radio_off&&p.lt==.6F&&p.look.z==.4F);
 }
 int main(){const std::array tests={test_role_parser_and_start_gate,test_keyboard_hop_and_wrong_tick,test_actual_keyboard_charge_and_one_neighbor,
-    test_focus_loss_cancels_charge,test_vehicle_authority_and_neutral,test_camera_toggle_and_actual_world_tick,test_external_provider_capability_and_disconnect,test_trace_native_field_mapping,test_real_scene_no_synthetic_fallback_and_disabled_interactions,test_verified_real_interaction_profile_and_drift,test_read_only_stop_and_payload_sizes};
+    test_focus_loss_cancels_charge,test_vehicle_authority_and_neutral,test_camera_toggle_and_actual_world_tick,test_external_provider_capability_and_disconnect,test_trace_native_field_mapping,test_real_scene_no_synthetic_fallback_and_disabled_interactions,test_verified_real_interaction_profile_and_drift,test_current_authored_facing_and_dummy_spacing,test_real_synthetic_dummy_one_shot_and_negative_geometry,test_lost_geometry_clears_owned_dummy_motion,test_read_only_stop_and_payload_sizes};
     unsigned count=0;for(auto t:tests){try{t();++count;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<count<<" exported VICE module entry synthetic host cases passed (no VICE engine or game scene loaded)\n";}
