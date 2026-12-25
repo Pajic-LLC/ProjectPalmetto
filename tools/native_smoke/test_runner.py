@@ -23,7 +23,7 @@ class Runner(unittest.TestCase):
             root=Path(d)
             for key,_,origin,commit in n.DEPS:
                 p=root/n.DEP_DECLARATIONS[key];p.parent.mkdir(parents=True,exist_ok=True)
-                tag="v5.6.0" if key=="JOLTPHYSICS" else commit
+                tag=n.DECLARED_TAGS.get(key,commit)
                 p.write_text(f'FetchContent_Declare({key} GIT_REPOSITORY "https://github.com/{origin}.git" GIT_TAG "{tag}")')
             self.assertEqual(set(n.verify_dependency_declarations(root)),set(n.DEP_DECLARATIONS.values()))
             p.write_text(p.read_text().replace(tag,"main"))
@@ -32,8 +32,37 @@ class Runner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             for _,folder,_,_ in n.DEPS:(root/folder).mkdir()
-            with patch.object(n,"exact_repo",side_effect=lambda path,commit,origin:{"revision":commit,"tree":"f"*40}):
-                self.assertEqual(set(n.dependency_sources(root)),{x[0] for x in n.DEPS})
+            with patch.object(n,"exact_repo",side_effect=lambda path,commit,origin:{"revision":commit,"tree":"f"*40}), \
+                 patch.object(n,"git",side_effect=["tag",dict((key,rev) for key,_,_,rev in n.DEPS)["CGLTF"]]):
+                result=n.dependency_sources(root)
+                self.assertEqual(set(result),{x[0] for x in n.DEPS})
+                self.assertEqual(result["CGLTF"]["identity"]["declared_tag_object"],n.ANNOTATED_TAGS["CGLTF"])
+    def test_annotated_cgltf_tag_type_and_peel(self):
+        tag=n.ANNOTATED_TAGS["CGLTF"];commit=dict((k,r) for k,_,_,r in n.DEPS)["CGLTF"]
+        self.assertNotEqual(tag,commit)
+        with patch.object(n,"git",side_effect=["tag",commit]) as g:
+            self.assertEqual(n.exact_annotated_tag(Path("."),tag,commit),tag)
+            self.assertEqual(g.call_args_list[0].args[1:],("cat-file","-t",tag))
+            self.assertEqual(g.call_args_list[1].args[1:],("rev-parse","--verify",tag+"^{commit}"))
+        with patch.object(n,"git",return_value="commit"):
+            with self.assertRaisesRegex(n.Blocked,"object type mismatch"):
+                n.exact_annotated_tag(Path("."),tag,commit)
+        with patch.object(n,"git",side_effect=["tag","a"*40]):
+            with self.assertRaisesRegex(n.Blocked,"peel mismatch"):
+                n.exact_annotated_tag(Path("."),tag,commit)
+    def test_declared_tag_cannot_be_replaced_with_peeled_revision(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for key,_,origin,commit in n.DEPS:
+                p=root/n.DEP_DECLARATIONS[key];p.parent.mkdir(parents=True,exist_ok=True)
+                tag=n.DECLARED_TAGS.get(key,commit) if key!="CGLTF" else commit
+                p.write_text(f'FetchContent_Declare({key} GIT_REPOSITORY "https://github.com/{origin}.git" GIT_TAG "{tag}")')
+            with self.assertRaisesRegex(n.Blocked,"identity changed"):n.verify_dependency_declarations(root)
+    def test_cgltf_head_must_match_peeled_commit(self):
+        commit=dict((k,r) for k,_,_,r in n.DEPS)["CGLTF"]
+        with patch.object(n,"git",side_effect=["https://github.com/jkuhlmann/cgltf.git",n.ANNOTATED_TAGS["CGLTF"]]):
+            with self.assertRaisesRegex(n.Blocked,"wrong exact source revision"):
+                n.exact_repo(Path("."),commit,"jkuhlmann/cgltf")
     def test_dependency_root_escape(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"deps";root.mkdir()
