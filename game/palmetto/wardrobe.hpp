@@ -174,6 +174,8 @@ public:
         actors_={};items_={};scene_=next;frame_=0;next_item_=1;
         return true;
     }
+    // Input/scene evidence loss invalidates a pending costume cue, not clothing.
+    void cancel_pending_costumes() noexcept {for(auto& actor:actors_)actor.shirt_cue=0;}
     [[nodiscard]] const ItemViews& items() const noexcept {return items_;}
     [[nodiscard]] std::optional<ItemView> item(ItemRef ref) const noexcept {
         if(const auto* x=find_item(ref))return *x;
