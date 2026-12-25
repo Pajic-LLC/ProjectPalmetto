@@ -66,6 +66,10 @@ def exact_annotated_tag(location,tag,commit):
     need(git(location,"rev-parse","--verify",tag+"^{commit}")==commit,"declared annotated tag peel mismatch")
     return tag
 def dependency_sources(root):
+    # Canonicalize the explicit root itself before checking resolved children.
+    # macOS aliases /var to /private/var; the containment guard still rejects
+    # dependency children that resolve outside the canonical root.
+    root=root.resolve(strict=True)
     result={}
     for key,folder,origin,commit in DEPS:
         location=(root/folder).resolve(strict=True)
