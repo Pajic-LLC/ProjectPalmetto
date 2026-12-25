@@ -1,0 +1,105 @@
+"""Run only portable source/SDK fixtures on a POSIX cloud or local toolchain."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+# Immutable public development-header test receipt; not a stable engine lock.
+# A different header requires an explicit reviewed compatibility run.
+EXPECTED_HEADER_BLOB = "815a522967a0052dca062d886ad43bc7020f4411"
+ROOT = Path(__file__).resolve().parent.parent
+CPP_CASES = (
+    (("tests/prototype_tests.cpp",), "c++20", False),
+    (("tests/vice_bridge_tests.cpp",), "c++23", True),
+    (("tests/context_controls_tests.cpp",), "c++20", False),
+    (("tests/radio_controller_tests.cpp",), "c++20", True),
+    (("tests/readability_hud_tests.cpp",), "c++20", False),
+    (("game/game.cpp", "tests/module_entry_tests.cpp"), "c++23", True),
+    (("tests/radio_port_tests.cpp",), "c++23", True),
+)
+
+
+def git_blob_sha(data: bytes) -> str:
+    prefix = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(prefix + data, usedforsecurity=False).hexdigest()
+
+
+def run(command: list[str], label: str) -> bool:
+    print(f"== {label} ==", flush=True)
+    try:
+        return subprocess.run(command, cwd=ROOT, check=False).returncode == 0
+    except OSError:
+        print(f"{label}: tool unavailable; not tested", file=sys.stderr)
+        return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run portable, source-only checks.")
+    parser.add_argument("--vice-include", required=True, type=Path,
+                        help="external exact VICE runtime SDK include directory")
+    parser.add_argument("--compiler", default=os.environ.get("CXX", "c++"),
+                        help="GCC/Clang-style compiler executable")
+    args = parser.parse_args()
+    if os.name != "posix":
+        print("POSIX source-check runner only; other platform not tested.", file=sys.stderr)
+        return 2
+    compiler = shutil.which(args.compiler)
+    if compiler is None:
+        print("C++ compiler unavailable; not tested.", file=sys.stderr)
+        return 2
+    try:
+        include = args.vice_include.resolve(strict=True)
+        header = include / "vice" / "runtime" / "module_api.hpp"
+        if not header.is_file() or header.stat().st_size > 2 * 1024 * 1024:
+            raise OSError()
+        blob = git_blob_sha(header.read_bytes())
+    except OSError:
+        print("Exact external SDK header unavailable; not tested.", file=sys.stderr)
+        return 2
+    if blob != EXPECTED_HEADER_BLOB:
+        print("SDK header differs from this reviewed development fixture; not tested.",
+              file=sys.stderr)
+        return 2
+    print("Exact development SDK header matched (not a validated engine lock).", flush=True)
+    if not run([sys.executable, "-B", "-c",
+                "import sys; sys.path.insert(0, 'tools/local_scene'); "
+                "import preflight; sys.exit(0 if preflight._flags_available() else 2)"],
+               "Safe local-reference test platform"):
+        return 1
+    if not run([sys.executable, "-B", "-m", "unittest", "discover",
+                "-s", "tools/local_scene", "-p", "test_*.py"],
+               "Local-reference synthetic tests"):
+        return 1
+    if not run([sys.executable, "-B", "-m", "unittest", "discover",
+                "-s", "tools/prototype", "-p", "test_*.py"],
+               "Original neutral staging synthetic tests"):
+        return 1
+    if not run([sys.executable, "-B", "-m", "unittest", "discover",
+                "-s", "tools/native_smoke", "-p", "test_*.py"],
+               "Native-smoke trace/custody synthetic tests (no native runner)"):
+        return 1
+    with tempfile.TemporaryDirectory(prefix="palmetto-source-fixtures-") as directory:
+        for index, (sources, standard, needs_sdk) in enumerate(CPP_CASES):
+            binary = Path(directory) / f"fixture-{index}"
+            command = [compiler, f"-std={standard}", "-O2", "-DNDEBUG",
+                       "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Igame"]
+            if needs_sdk:
+                command += ["-I", str(include)]
+            command += [*sources, "-o", str(binary)]
+            label = " + ".join(sources)
+            if not run(command, f"Compile {label}"):
+                return 1
+            if not run([str(binary)], f"Run {label}"):
+                return 1
+    print("All portable source fixtures passed; no native engine/scene/audio run.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
