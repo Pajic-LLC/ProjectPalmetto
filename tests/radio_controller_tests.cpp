@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -11,6 +11,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#define CHECK(x) do { if (!(x)) { std::cerr << __func__ << ':' << __LINE__ << " " #x "\n"; std::abort(); } } while (false)
 
 namespace {
 namespace radio = palmetto::radio;
@@ -31,6 +33,7 @@ struct Emitter {
     std::uint64_t frames = 0;  // Synthetic timing only. No audio data.
     float gain = 0;
     bool playing = false;
+    std::uint64_t restored_frame = 0;
 };
 
 struct Program {
@@ -84,7 +87,15 @@ struct Host {
                 if (!h.emitters.contains(cue)) return sdk::Result::not_found;
                 p.cues.push_back(cue);
             }
-            p.initial = initial;
+            // Mirror the SDK choice: an already playing emitter retains its
+            // phase rather than taking the requested initial offset.
+            std::uint64_t cycle = 0;
+            for (auto cue : p.cues) cycle += h.emitters[cue].frames;
+            if (h.emitters[output].playing) {
+                p.initial = (h.emitters[output].restored_frame % cycle + cycle - h.clock % cycle) % cycle;
+            } else {
+                p.initial = initial;
+            }
             h.programs[output] = std::move(p);
             h.emitters[output].playing = true;
             return sdk::Result::success;
@@ -152,13 +163,13 @@ std::vector<radio::Station> catalog() {
 }
 
 void expect_start(Host& h, Controller& r) {
-    assert(r.start(&h.api) == Result::ok);
-    assert(r.state() == State::ready);
-    assert(h.binds == 2 && h.relative_calls == 2);
-    assert(h.relative(1) && h.relative(2));
-    assert(h.muted(1) && h.muted(2));
-    assert(h.writes.empty());
-    assert(!r.tuned() && !r.current(&h.api));
+    CHECK(r.start(&h.api) == Result::ok);
+    CHECK(r.state() == State::ready);
+    CHECK(h.binds == 2 && h.relative_calls == 2);
+    CHECK(h.relative(1) && h.relative(2));
+    CHECK(h.muted(1) && h.muted(2));
+    CHECK(h.writes.empty());
+    CHECK(!r.tuned() && !r.current(&h.api));
 }
 
 void initial_binding() {
@@ -167,116 +178,116 @@ void initial_binding() {
     expect_start(h, r);
     const auto a = r.observe(&h.api, 0);
     const auto b = r.observe(&h.api, 1);
-    assert(a && a->station_label == "Fixture A" && a->title == "Cue A1");
-    assert(b && b->program.program_frame == 30 && !b->tuned);
-    assert(r.start(&h.api) == Result::not_ready && h.binds == 2);
+    CHECK(a && a->station_label == "Fixture A" && a->title == "Cue A1");
+    CHECK(b && b->program.program_frame == 30 && !b->tuned);
+    CHECK(r.start(&h.api) == Result::not_ready && h.binds == 2);
 }
 
 void independent_clock_and_metadata() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
-    assert(!h.muted(1) && h.muted(2));
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
+    CHECK(!h.muted(1) && h.muted(2));
     h.clock += 110;
     auto a = r.current(&h.api);
     auto b = r.observe(&h.api, 1);
-    assert(a && a->title == "Cue A2" && a->program.cue_frame == 10 && a->tuned);
-    assert(b && b->title == "Cue B2" && b->program.cue_frame == 50 && !b->tuned);
-    assert(r.tune(&h.api, 1) == Result::ok);
-    assert(h.muted(1) && !h.muted(2));
-    assert(h.writes.size() == 3 && h.writes[1].emitter == 1 &&
+    CHECK(a && a->title == "Cue A2" && a->program.cue_frame == 10 && a->tuned);
+    CHECK(b && b->title == "Cue B2" && b->program.cue_frame == 50 && !b->tuned);
+    CHECK(r.tune(&h.api, 1) == Result::ok);
+    CHECK(h.muted(1) && !h.muted(2));
+    CHECK(h.writes.size() == 3 && h.writes[1].emitter == 1 &&
            h.writes[1].gain == 0 && h.writes[2].emitter == 2);
     h.clock += 60;  // Both programs crossed a loop while one was muted.
     auto now_a = r.observe(&h.api, 0);
     auto now_b = r.current(&h.api);
-    assert(now_a && now_a->title == "Cue A1" && now_a->program.program_frame == 20);
-    assert(now_b && now_b->title == "Cue B1" && now_b->program.program_frame == 0);
-    assert(r.tune(&h.api, std::nullopt) == Result::ok);
+    CHECK(now_a && now_a->title == "Cue A1" && now_a->program.program_frame == 20);
+    CHECK(now_b && now_b->title == "Cue B1" && now_b->program.program_frame == 0);
+    CHECK(r.tune(&h.api, std::nullopt) == Result::ok);
     h.clock += 15;
-    assert(!r.current(&h.api) && h.muted(1) && h.muted(2));
-    assert(r.observe(&h.api, 0)->program.program_frame == 35);
-    assert(r.tune(&h.api, 0) == Result::ok);
-    assert(r.current(&h.api)->program.program_frame == 35);
-    assert(h.binds == 2 && h.invalid_transport == 0);
+    CHECK(!r.current(&h.api) && h.muted(1) && h.muted(2));
+    CHECK(r.observe(&h.api, 0)->program.program_frame == 35);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.current(&h.api)->program.program_frame == 35);
+    CHECK(h.binds == 2 && h.invalid_transport == 0);
 }
 
 void hover_cancel_commit_without_retune() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
     auto writes = h.writes.size();
-    assert(r.open_selector());
-    assert(r.hover(1));
-    assert(r.preview(&h.api)->station_label == "Fixture B");
+    CHECK(r.open_selector());
+    CHECK(r.hover(1));
+    CHECK(r.preview(&h.api)->station_label == "Fixture B");
     h.clock += 80;
-    assert(r.preview(&h.api)->title == "Cue B2");
-    assert(r.current(&h.api)->station_label == "Fixture A");
-    assert(h.writes.size() == writes && h.binds == 2);
+    CHECK(r.preview(&h.api)->title == "Cue B2");
+    CHECK(r.current(&h.api)->station_label == "Fixture A");
+    CHECK(h.writes.size() == writes && h.binds == 2);
     r.cancel_selector();
-    assert(!r.preview(&h.api) && r.tuned() == radio::Selection{0});
-    assert(h.writes.size() == writes);
-    assert(r.open_selector() && r.hover(1));
-    assert(r.commit_selector(&h.api) == Result::ok);
-    assert(!r.selector_open() && r.tuned() == radio::Selection{1});
-    assert(r.current(&h.api)->program.program_frame == 110);
-    assert(h.writes.size() == writes + 2 && h.invalid_transport == 0);
+    CHECK(!r.preview(&h.api) && r.tuned() == radio::Selection{0});
+    CHECK(h.writes.size() == writes);
+    CHECK(r.open_selector() && r.hover(1));
+    CHECK(r.commit_selector(&h.api) == Result::ok);
+    CHECK(!r.selector_open() && r.tuned() == radio::Selection{1});
+    CHECK(r.current(&h.api)->program.program_frame == 110);
+    CHECK(h.writes.size() == writes + 2 && h.invalid_transport == 0);
 }
 
 void off_cabin_volume_and_next() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.next(&h.api) == Result::ok && h.writes.empty());  // Off -> A, muted cabin.
-    assert(r.set_volume(&h.api, .45F) == Result::ok && h.writes.empty());
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(h.emitters[1].gain == .45F);
+    CHECK(r.next(&h.api) == Result::ok && h.writes.empty());  // Off -> A, muted cabin.
+    CHECK(r.set_volume(&h.api, .45F) == Result::ok && h.writes.empty());
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(h.emitters[1].gain == .45F);
     auto writes = h.writes.size();
-    assert(r.tune(&h.api, 0) == Result::ok && h.writes.size() == writes);
-    assert(r.set_cabin_active(&h.api, false) == Result::ok && h.muted(1));
+    CHECK(r.tune(&h.api, 0) == Result::ok && h.writes.size() == writes);
+    CHECK(r.set_cabin_active(&h.api, false) == Result::ok && h.muted(1));
     h.clock += 70;
-    assert(r.current(&h.api)->program.program_frame == 70);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(h.emitters[1].gain == .45F && r.current(&h.api)->program.program_frame == 70);
-    assert(r.set_volume(&h.api, 0) == Result::ok && h.muted(1));
-    assert(r.next(&h.api) == Result::ok && h.muted(2));  // A -> B
-    assert(r.set_volume(&h.api, .5F) == Result::ok && h.emitters[2].gain == .5F);
-    assert(r.next(&h.api) == Result::ok && !r.tuned() && h.muted(2));  // B -> Off
-    assert(h.binds == 2 && h.invalid_transport == 0);
+    CHECK(r.current(&h.api)->program.program_frame == 70);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(h.emitters[1].gain == .45F && r.current(&h.api)->program.program_frame == 70);
+    CHECK(r.set_volume(&h.api, 0) == Result::ok && h.muted(1));
+    CHECK(r.next(&h.api) == Result::ok && h.muted(2));  // A -> B
+    CHECK(r.set_volume(&h.api, .5F) == Result::ok && h.emitters[2].gain == .5F);
+    CHECK(r.next(&h.api) == Result::ok && !r.tuned() && h.muted(2));  // B -> Off
+    CHECK(h.binds == 2 && h.invalid_transport == 0);
 }
 
 void legacy_host_and_missing_slot() {
     Host h;
     Controller r(catalog());
     h.api.size = offsetof(sdk::HostApi, set_audio_program_listener_relative);
-    assert(r.start(&h.api) == Result::unsupported_host && h.binds == 0);
+    CHECK(r.start(&h.api) == Result::unsupported_host && h.binds == 0);
     h.api.size = sizeof(h.api);
     h.api.set_audio_program_listener_relative = nullptr;
-    assert(r.start(&h.api) == Result::unsupported_host && h.binds == 0);
-    assert(h.writes.empty());
+    CHECK(r.start(&h.api) == Result::unsupported_host && h.binds == 0);
+    CHECK(h.writes.empty());
 }
 
 void invalid_catalog_no_writes() {
     Host h;
     auto a = catalog(); a[1].output = a[0].output;
     Controller duplicate(std::move(a));
-    assert(duplicate.start(&h.api) == Result::invalid_catalog);
+    CHECK(duplicate.start(&h.api) == Result::invalid_catalog);
     auto b = catalog(); b[1].cues[0].entity = b[0].output;
     Controller cross(std::move(b));
-    assert(cross.start(&h.api) == Result::invalid_catalog);
+    CHECK(cross.start(&h.api) == Result::invalid_catalog);
     auto c = catalog(); c[0].cues.clear();
     Controller empty(std::move(c));
-    assert(empty.start(&h.api) == Result::invalid_catalog);
+    CHECK(empty.start(&h.api) == Result::invalid_catalog);
     auto d = catalog(); d[0].cues[0].entity = {};
     Controller nil(std::move(d));
-    assert(nil.start(&h.api) == Result::invalid_catalog);
+    CHECK(nil.start(&h.api) == Result::invalid_catalog);
     auto e = catalog(); e[0].cues.resize(Controller::max_cues_per_station + 1);
     Controller too_many(std::move(e));
-    assert(too_many.start(&h.api) == Result::invalid_catalog);
-    assert(h.binds == 0 && h.writes.empty());
+    CHECK(too_many.start(&h.api) == Result::invalid_catalog);
+    CHECK(h.binds == 0 && h.writes.empty());
 }
 
 void own_output_allowed_as_cue() {
@@ -285,122 +296,134 @@ void own_output_allowed_as_cue() {
     c[0].cues[0].entity = c[0].output;
     Controller r(std::move(c));
     expect_start(h, r);
-    assert(h.programs[1].cues[0] == 1);
+    CHECK(h.programs[1].cues[0] == 1);
 }
 
 void preexisting_program_and_audible_unrelated_source() {
     Host h;
     h.programs[2] = Program{{13}, 0, false};
     Controller r(catalog());
-    assert(r.start(&h.api) == Result::scene_not_owned);
-    assert(h.binds == 0 && h.writes.empty());
+    CHECK(r.start(&h.api) == Result::scene_not_owned);
+    CHECK(h.binds == 0 && h.writes.empty());
     h.programs.clear();
     h.emitters[14].playing = true;
     h.emitters[14].gain = .7F;
-    assert(r.start(&h.api) == Result::scene_not_owned);
-    assert(h.binds == 0 && h.writes.empty() && h.emitters[14].gain == .7F);
+    CHECK(r.start(&h.api) == Result::scene_not_owned);
+    CHECK(h.binds == 0 && h.writes.empty() && h.emitters[14].gain == .7F);
+}
+
+void muted_playing_output_rejected_before_any_bind() {
+    Host h;
+    // Unbound but already playing: real VICE would inherit the old phase.
+    h.emitters[2].playing = true;
+    h.emitters[2].restored_frame = 91;
+    CHECK(h.emitters[2].gain == 0 && !h.programs.contains(2));
+    Controller r(catalog());
+    CHECK(r.start(&h.api) == Result::scene_not_owned);
+    CHECK(h.binds == 0 && h.relative_calls == 0 && h.writes.empty());
+    CHECK(r.state() == State::fresh);
 }
 
 void missing_source_blocks_before_bind() {
     Host h;
     h.emitters.erase(14);
     Controller r(catalog());
-    assert(r.start(&h.api) == Result::unavailable);
-    assert(h.binds == 0 && h.writes.empty());
+    CHECK(r.start(&h.api) == Result::unavailable);
+    CHECK(h.binds == 0 && h.writes.empty());
 }
 
 void bind_failure_faults_no_rebind() {
     Host h;
     h.fail_bind = 2;
     Controller r(catalog());
-    assert(r.start(&h.api) == Result::host_failure);
-    assert(r.state() == State::faulted && h.binds == 2);
-    assert(h.muted(1) && h.muted(2));
-    assert(r.start(&h.api) == Result::not_ready && h.binds == 2);
-    assert(r.tune(&h.api, 0) == Result::not_ready);
-    assert(r.close(&h.api) == Result::ok);
+    CHECK(r.start(&h.api) == Result::host_failure);
+    CHECK(r.state() == State::faulted && h.binds == 2);
+    CHECK(h.muted(1) && h.muted(2));
+    CHECK(r.start(&h.api) == Result::not_ready && h.binds == 2);
+    CHECK(r.tune(&h.api, 0) == Result::not_ready);
+    CHECK(r.close(&h.api) == Result::ok);
 }
 
 void relative_failure_faults_safely() {
     Host h;
     h.fail_relative = 2;
     Controller r(catalog());
-    assert(r.start(&h.api) == Result::host_failure);
-    assert(r.state() == State::faulted && h.binds == 2);
-    assert(h.muted(1) && h.muted(2) && h.invalid_transport == 0);
+    CHECK(r.start(&h.api) == Result::host_failure);
+    CHECK(r.state() == State::faulted && h.binds == 2);
+    CHECK(h.muted(1) && h.muted(2) && h.invalid_transport == 0);
 }
 
 void no_stale_metadata_or_retune_on_invalid_snapshot() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
     const auto writes = h.writes.size();
     h.malformed_read = 2;
-    assert(r.open_selector() && r.hover(1));
-    assert(!r.preview(&h.api));
-    assert(r.commit_selector(&h.api) == Result::unavailable);
-    assert(r.tuned() == radio::Selection{0} && h.writes.size() == writes && !h.muted(1));
+    CHECK(r.open_selector() && r.hover(1));
+    CHECK(!r.preview(&h.api));
+    CHECK(r.commit_selector(&h.api) == Result::unavailable);
+    CHECK(r.tuned() == radio::Selection{0} && h.writes.size() == writes && !h.muted(1));
     h.fail_read = 1;
-    assert(!r.current(&h.api));
+    CHECK(!r.current(&h.api));
 }
 
 void invalid_input_and_wrong_host() {
     Host h, other;
     Controller r(catalog());
     expect_start(h, r);
-    assert(!r.hover(1) && !r.preview(&h.api));
-    assert(r.open_selector() && !r.hover(10));
-    assert(r.tune(&h.api, 10) == Result::invalid_selection);
-    assert(r.set_volume(&h.api, -1) == Result::invalid_volume);
-    assert(r.set_volume(&h.api, std::numeric_limits<float>::quiet_NaN()) == Result::invalid_volume);
-    assert(r.tune(&other.api, 0) == Result::unsupported_host);
-    assert(!r.observe(&other.api, 0) && h.writes.empty() && other.writes.empty());
+    CHECK(!r.hover(1) && !r.preview(&h.api));
+    CHECK(r.open_selector() && !r.hover(10));
+    CHECK(r.tune(&h.api, 10) == Result::invalid_selection);
+    CHECK(r.set_volume(&h.api, -1) == Result::invalid_volume);
+    CHECK(r.set_volume(&h.api, std::numeric_limits<float>::quiet_NaN()) == Result::invalid_volume);
+    CHECK(r.tune(&other.api, 0) == Result::unsupported_host);
+    CHECK(!r.observe(&other.api, 0) && h.writes.empty() && other.writes.empty());
 }
 
 void failed_mute_never_enables_new_output() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
     h.fail_control = 1;
     auto writes = h.writes.size();
-    assert(r.tune(&h.api, 1) == Result::host_failure);
-    assert(r.state() == State::faulted && !r.tuned() && h.muted(2));
+    CHECK(r.tune(&h.api, 1) == Result::host_failure);
+    CHECK(r.state() == State::faulted && !r.tuned() && h.muted(2));
     for (auto i = writes; i < h.writes.size(); ++i)
-        assert(h.writes[i].gain == 0);  // No gain-up attempted after failed mute.
+        CHECK(h.writes[i].gain == 0);  // No gain-up attempted after failed mute.
     h.fail_control = 0;
-    assert(r.close(&h.api) == Result::ok && h.muted(1));
+    CHECK(r.close(&h.api) == Result::ok && h.muted(1));
 }
 
 void gain_failure_faults_both_muted() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
     h.fail_control = 2;
-    assert(r.tune(&h.api, 1) == Result::host_failure);
-    assert(r.state() == State::faulted && !r.tuned());
-    assert(h.muted(1) && h.muted(2));
+    CHECK(r.tune(&h.api, 1) == Result::host_failure);
+    CHECK(r.state() == State::faulted && !r.tuned());
+    CHECK(h.muted(1) && h.muted(2));
     // A failed cleanup cannot be reported as a successful close.
-    assert(r.close(&h.api) == Result::host_failure);
+    CHECK(r.close(&h.api) == Result::host_failure);
 }
 
 void no_control_of_program_that_disappeared() {
     Host h;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
     h.programs.erase(1);
     const auto writes = h.writes.size();
-    assert(r.set_volume(&h.api, .5F) == Result::host_failure);
+    CHECK(r.set_volume(&h.api, .5F) == Result::host_failure);
     for (auto i = writes; i < h.writes.size(); ++i)
-        assert(h.writes[i].emitter != 1);
-    assert(r.state() == State::faulted && h.invalid_transport == 0);
+        CHECK(h.writes[i].emitter != 1);
+    CHECK(r.state() == State::faulted && h.invalid_transport == 0);
 }
 
 void close_mutes_only_owned_programs() {
@@ -408,11 +431,11 @@ void close_mutes_only_owned_programs() {
     h.emitters[3].gain = .8F;
     Controller r(catalog());
     expect_start(h, r);
-    assert(r.set_cabin_active(&h.api, true) == Result::ok);
-    assert(r.tune(&h.api, 0) == Result::ok);
-    assert(r.close(&h.api) == Result::ok && r.state() == State::closed);
-    assert(h.emitters[3].gain == .8F && h.muted(1) && h.muted(2));
-    assert(h.invalid_transport == 0 && h.binds == 2);
+    CHECK(r.set_cabin_active(&h.api, true) == Result::ok);
+    CHECK(r.tune(&h.api, 0) == Result::ok);
+    CHECK(r.close(&h.api) == Result::ok && r.state() == State::closed);
+    CHECK(h.emitters[3].gain == .8F && h.muted(1) && h.muted(2));
+    CHECK(h.invalid_transport == 0 && h.binds == 2);
 }
 
 }  // namespace
@@ -426,6 +449,7 @@ int main() {
     invalid_catalog_no_writes();
     own_output_allowed_as_cue();
     preexisting_program_and_audible_unrelated_source();
+    muted_playing_output_rejected_before_any_bind();
     missing_source_blocks_before_bind();
     bind_failure_faults_no_rebind();
     relative_failure_faults_safely();
@@ -435,5 +459,5 @@ int main() {
     gain_failure_faults_both_muted();
     no_control_of_program_that_disappeared();
     close_mutes_only_owned_programs();
-    std::cout << "17/17 synthetic radio scenarios passed\n";
+    std::cout << "18/18 synthetic radio scenarios passed\n";
 }

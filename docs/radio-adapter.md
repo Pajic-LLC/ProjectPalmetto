@@ -3,7 +3,7 @@
 The game-owned radio controller in `game/palmetto/radio.hpp` uses the actual
 VICE runtime SDK's append-only audio program tail. It is not a second audio
 engine, station clock, world loader or vehicle controller. It requires the
-caller to supply an authorized catalog of dedicated, muted **unbound** audio
+caller to supply an authorized catalog of dedicated, muted, **stopped and unbound** audio
 output entities and ordered cue entities in an isolated scene, with local
 metadata. No content or catalog data is shipped here.
 
@@ -15,9 +15,12 @@ metadata. No content or catalog data is shipped here.
   call `start(host)` once on a fresh scene. It validates available audio
   and program callbacks then binds each station once using
   `bind_audio_program`, and opts each output into listener-relative playback.
-  A legacy host, pre-existing receiver, audible unrelated cue, invalid catalog
+  A legacy host, pre-existing receiver (including a muted but already playing
+  output), audible unrelated cue, invalid catalog
   or failed binding is rejected. The SDK cannot read bound cue identities,
-  so the controller never adopts or silently rebinds another receiver.
+  so the controller never adopts or silently rebinds another receiver. VICE
+  restores existing emitter time if its playing flag is set, even at zero
+  gain; stopped outputs are required for the configured initial phase.
 - Use `tune(host, index)` (nullopt means Off), `next(host)`,
   `set_cabin_active(host, bool)` and `set_volume(host, 0..1)` in writable
   callbacks. Cabin exit only mutes the tuned output. Switching/Off/volume

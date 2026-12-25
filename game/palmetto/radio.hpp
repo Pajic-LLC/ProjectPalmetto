@@ -73,7 +73,7 @@ public:
     [[nodiscard]] Selection hovered() const noexcept { return hovered_; }
     [[nodiscard]] std::size_t station_count() const noexcept { return stations_.size(); }
 
-    // Only start on explicitly dedicated, muted, unbound emitters in a fresh
+    // Only start on explicitly dedicated, muted, stopped, unbound emitters in a fresh
     // authorized scene. A program snapshot cannot prove existing cue identity,
     // so another receiver's already-bound outputs are never adopted/rebound.
     [[nodiscard]] Result start(const sdk::HostApi* host) noexcept {
@@ -88,7 +88,10 @@ public:
             if (context.read_audio(station.output, audio) != sdk::Result::success ||
                 audio.size < sizeof(audio) || !std::isfinite(audio.gain))
                 return Result::unavailable;
-            if (audio.gain != 0)
+            // VICE restores emitter time if it is already playing, even at
+            // zero gain. The requested initial phase is only authoritative on
+            // a stopped output. Never inherit an old receiver's clock.
+            if (audio.gain != 0 || audio.playing != 0)
                 return Result::scene_not_owned;
             auto bound = context.read_audio_program(station.output, existing);
             if (bound == sdk::Result::success) return Result::scene_not_owned;
