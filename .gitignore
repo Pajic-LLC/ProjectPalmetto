@@ -1,0 +1,33 @@
+# Native build output and generated caches
+/build/
+/build-*/
+/out/
+/bin/
+/dist/
+/DerivedData/
+/CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.obj
+*.o
+*.pdb
+*.dSYM/
+*.app/
+*.exe
+
+# Local editor/OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Local credentials and signing
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key
+*.mobileprovision
