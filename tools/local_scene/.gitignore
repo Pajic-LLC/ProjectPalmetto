@@ -1,0 +1,4 @@
+# Local manifest, receipts, and generated metadata must never enter Git.
+/local/
+__pycache__/
+*.pyc
