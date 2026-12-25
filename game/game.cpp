@@ -2,12 +2,13 @@
 #include "scene_bindings.hpp"
 #include <new>
 
-// An explicitly staged private provider can reference the verified existing
-// device source. Absent provider means keyboard-only, not fake controller support.
+// An explicitly staged external provider remains exclusive for the existing
+// neutral smoke contract. Ordinary modules use the shared VICE gamepad-v1
+// optional callback and retain keyboard fallback on older hosts.
 #if __has_include("palmetto_local_pad_provider.hpp")
 #include "palmetto_local_pad_provider.hpp"
 #else
-inline palmetto::PadSample sample_palmetto_native_pad() noexcept {return {};}
+inline constexpr palmetto::PadSample(*sample_palmetto_native_pad)() noexcept=nullptr;
 #endif
 
 namespace {
@@ -42,7 +43,7 @@ extern "C" VICE_GAME_MODULE_EXPORT bool vice_game_module_load(std::uint32_t vers
     const sdk::HostApi* host,sdk::ModuleApi* output) noexcept {
     if(!host||!output||version!=sdk::abi_version||host->abi_version!=sdk::abi_version||host->size<sdk::host_api_v1_size)return false;
     try{
-        auto* state=new(std::nothrow) Runtime(palmetto_scene_spec(),&sample_palmetto_native_pad);
+        auto* state=new(std::nothrow) Runtime(palmetto_scene_spec(),sample_palmetto_native_pad);
         if(!state)return false;
         sdk::ModuleApi result{};result.state=state;result.start=&start;result.event=&event;result.update=&update;
         result.frame=&frame;result.stop=&stop;result.destroy=&destroy;*output=result;return true;
@@ -51,3 +52,9 @@ extern "C" VICE_GAME_MODULE_EXPORT bool vice_game_module_load(std::uint32_t vers
 // SDK host tests presence of this public opt-in. The runtime only makes a real
 // first-person request after a matching camera pose and exact world clock read.
 extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_local_first_person_v1() noexcept {}
+
+// Optional shared native gamepad capability. A module with an explicitly
+// staged external provider must not even instantiate the host's poller.
+#if !__has_include("palmetto_local_pad_provider.hpp")
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_gamepad_v1() noexcept {}
+#endif

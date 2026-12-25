@@ -4,6 +4,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <cstring>
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+#include "native_gamepad_feed.hpp"
+#endif
 using namespace palmetto;
 using namespace synthetic_commerce;
 using wardrobe::Location;
@@ -11,6 +14,9 @@ extern "C" bool vice_game_module_load(std::uint32_t,const sdk::HostApi*,sdk::Mod
 #define CHECK(x) do {if(!(x))throw std::runtime_error(std::string(__func__)+":"+std::to_string(__LINE__)+" " #x);}while(false)
 struct MockCommerceHost {
     sdk::HostApi api{};
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+    test_native_pad::Feed shared_pad{};
+#endif
     SceneRoles roles=*resolve_roles(palmetto_scene_spec());
     std::array<sdk::EntitySnapshot,12> entities{};
     sdk::CharacterAttachmentSnapshot attachment{};
@@ -221,12 +227,41 @@ void test_role_conflict_rejected_and_missing_role(){
     auto movement=palmetto_scene_spec();movement.disable_interactions=true;movement.neutral_fixture=false;
     CHECK(!port.start(context,movement,*resolve_roles(movement)));
 }
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+void test_shared_native_x_uses_only_one_actual_context_grant(){
+    reset();config.selected=UseTarget::vending_purchase;Module m;
+    test_native_pad::subscribe(m.h);CHECK(m.start());
+    const auto tick=[&](std::uint32_t b){m.h.shared_pad.next(b);m.tick();};
+    tick(0);tick(0);m.h.shared_pad.tap(PadEdge::x);m.tick();
+    CHECK(observed.transaction.outcome==red_roo::Outcome::purchased&&observed.red.cash_cents==900&&observed.red.has_can);
+    tick(0);config.selected=UseTarget::red_roo_drink;
+    tick(pad_edge(PadEdge::x));CHECK(observed.transaction.outcome==red_roo::Outcome::drank&&observed.red.active());
+    for(unsigned n=0;n<10;++n)tick(pad_edge(PadEdge::x));
+    CHECK(observed.red.cash_cents==900&&!observed.red.has_can);
+    tick(0);
+    config.selected=UseTarget::vending_purchase;
+    tick(pad_edge(PadEdge::x)|pad_edge(PadEdge::y));
+    CHECK(m.h.attach_count==1&&observed.red.cash_cents==900&&observed.use==UseTarget::none);
+    tick(0);tick(pad_edge(PadEdge::y));CHECK(m.h.detach_count==1);
+    tick(0);m.focus(false);m.h.shared_pad.sample.focused=0;tick(pad_edge(PadEdge::x));
+    m.focus(true);m.h.shared_pad.sample.focused=1;
+    tick(pad_edge(PadEdge::x));CHECK(observed.red.cash_cents==900);
+    tick(0);tick(0);m.h.shared_pad.tap(PadEdge::x);m.tick();
+    CHECK(observed.red.cash_cents==600&&observed.red.has_can);
+}
+#endif
 int main(){
     const std::array tests={test_real_accepted_box_pickup_equip_keep_and_drop,test_strong_shirt_needs_next_current_reviewed_pose,
         test_costume_missing_invalid_or_late_never_exposes,test_costume_focus_cancel_and_stop_state,test_vendor_purchase_drink_boost_real_movement,
         test_stale_proof_vendor_region_ray_and_resume,test_ambiguous_single_grant_wrong_domain_and_held_retarget,
         test_proxy_evidence_duplicates_and_no_provider,test_y_vehicle_priority_and_focus_rearm,
-        test_keyboard_fast_tap_and_bad_tick,test_explicit_pad_use_capability_only,test_role_conflict_rejected_and_missing_role};
+        test_keyboard_fast_tap_and_bad_tick,
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+        test_shared_native_x_uses_only_one_actual_context_grant,
+#else
+        test_explicit_pad_use_capability_only,
+#endif
+        test_role_conflict_rejected_and_missing_role};
     unsigned n=0;for(auto t:tests){try{t();++n;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<n<<" exported module commerce binding cases passed (synthetic role/presentation host; no native world or visuals)\n";
 }

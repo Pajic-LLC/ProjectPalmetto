@@ -50,7 +50,7 @@ class RuntimeModule {
     std::optional<CandidateRigProfile> rig_;
     std::array<std::optional<NpcReaction>,8> npc_{};
     vice_bridge::AnimationRouter animation_;
-    KeyboardRouter keyboard_;PadRouter pad_;RadioPort radio_;CommercePort commerce_;
+    KeyboardRouter keyboard_;PadRouter pad_;SharedNativePad native_pad_;RadioPort radio_;CommercePort commerce_;
     bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false;
     float yaw_=0,pitch_=0;
     std::chrono::steady_clock::time_point last_update_{};
@@ -170,7 +170,7 @@ public:
         for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n]))npc_[n].emplace(n+1);
         if(!commerce_.start(context,spec_,*ids_)){context.log(sdk::LogLevel::error,"Palmetto: explicit commerce roles or activation unavailable.");return false;}
         if(!radio_.start(host,spec_,*ids_)){commerce_.stop();radio_.close_writable(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
-        last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;commerce_.activate();context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
+        native_pad_.reset_session();last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;commerce_.activate();context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
     }
     void event(const sdk::HostApi* host,const sdk::Event& e) noexcept {
         if(!started_||!host||e.size<sizeof(sdk::Event))return;
@@ -202,7 +202,10 @@ public:
         auto obs=vice_bridge::observe(c,ids_->actor,candidate);
         if(!usable(obs.game)||(obs.game.attached&&!vice_bridge::equal(obs.carrier,ids_->vehicle))){cancel(host,c);return;}
         auto k=keyboard_.consume(obs.game.attached,true);PadIntent p{};
-        if(provider_)p=pad_.step(provider_(),window_focus_,obs.game.attached,true);
+        // An explicit external fixture/provider owns the one sample when
+        // configured. The normal module instead subscribes to the VICE
+        // shared native provider; never poll both in the same update.
+        p=pad_.step(provider_?provider_():native_pad_.read(host),window_focus_,obs.game.attached,true);
         if(p.actions.device_lost||(!p.pad_ready&&prior_pad_)){cancel(host,c);return;}
         prior_pad_=p.pad_ready;if(prior_pad_)keyboard_.reset(window_focus_);
         auto actions=prior_pad_?p.actions:k.actions;
@@ -264,8 +267,14 @@ public:
             }
         }
         if(vice_bridge::route_existing_vehicle_controls(obs,out.movement)){
-            float throttle=prior_pad_?p.throttle:k.throttle,steering=prior_pad_?p.steering:k.steering,brake=prior_pad_?p.brake:k.brake;
-            (void)c.control_vehicle(obs.carrier,throttle,steering,brake);
+            auto drive=ControllerDrive{k.throttle,k.steering,k.brake};
+            if(prior_pad_){
+                if(p.shared_native){
+                    const bool current=c.read_vehicle(obs.carrier,v)==sdk::Result::success&&v.size>=sizeof(v);
+                    drive=current?controller_drive(p,v.forward_speed):ControllerDrive{};
+                }else drive={p.throttle,p.steering,p.brake};
+            }
+            (void)c.control_vehicle(obs.carrier,drive.throttle,drive.steering,drive.brake);
         }
         [[maybe_unused]] bool accepted_reaction=false;
         if(out.strike.reaction){
@@ -304,11 +313,12 @@ public:
         }
         // After mutation, refresh attachment and actor before changing camera/radio.
         auto fresh=vice_bridge::observe(c,ids_->actor,candidate);sdk::EntitySnapshot fresh_actor{};
-        if(usable(fresh.game)&&read_spatial(c,ids_->actor,fresh_actor)){
+        if(usable(fresh.game)&&(!fresh.game.attached||vice_bridge::equal(fresh.carrier,ids_->vehicle))&&
+           read_spatial(c,ids_->actor,fresh_actor)){
             auto camera_intent=out.movement;camera_intent.anchor=fresh.game.attached?CameraAnchor::carrier:CameraAnchor::character;camera(c,fresh,camera_intent,fresh_actor);
             radio_.update(host,fresh.game.attached,p,prior_pad_?KeyboardIntent{}:k);
             if(!radio_.enabled()&&vice_bridge::present(ids_->radio_probe))(void)vice_bridge::observe_existing_radio(c,ids_->radio_probe);
-        }else radio_.cancel(host);
+        }else cancel(host,c); // no camera/radio admission for an unrelated carrier
         if(out.hint!=last_hint_){last_hint_=out.hint;c.log(sdk::LogLevel::info,hint(out.hint));}
     }
     void frame(sdk::Frame& f) noexcept {
@@ -323,7 +333,7 @@ public:
         // control writes here. The writable cancel path and host teardown own them.
         if(session_)session_->cancel_input();
         keyboard_.reset(false);(void)pad_.step({},false,false,false);prior_pad_=false;
-        radio_.release_after_stop();commerce_.stop();started_=false;session_.reset();rig_.reset();
+        native_pad_.reset_session();radio_.release_after_stop();commerce_.stop();started_=false;session_.reset();rig_.reset();
     }
 };
 } // namespace palmetto
