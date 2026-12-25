@@ -121,6 +121,20 @@ def main() -> int:
                 return 1
             if shared_gamepad and "tests/module_entry_tests.cpp" in sources and not check_gamepad_marker(binary, True):
                 return 1
+        # Source closure of the ordinary generated stage, not the repo include
+        # tree. This catches missing shared headers and accidental private
+        # provider dependencies before any native build.
+        normal_stage = Path(directory) / "ordinary-neutral"
+        if not run([sys.executable,"-B","tools/prototype/stage_neutral.py","--out",str(normal_stage)],
+                   "Stage ordinary neutral source closure"):
+            return 1
+        normal_object = Path(directory) / "ordinary-neutral.o"
+        if not run([compiler,"-std=c++23","-O2","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror",
+                    "-I"+str(normal_stage/"game"),"-I"+str(include),"-c",str(normal_stage/"game/game.cpp"),"-o",str(normal_object)],
+                   "Compile actual ordinary staged game module without external provider"):
+            return 1
+        if shared_gamepad and not check_gamepad_marker(normal_object,True):
+            return 1
         # Actual exported module entry bytes, separately bound only to the
         # explicit synthetic commerce catalogue. Do not alter normal bindings.
         stage = Path(directory) / "commerce-entry"
@@ -155,6 +169,22 @@ def main() -> int:
             if not run([str(native_commerce)], "Run shared native authored commerce entry"):
                 return 1
             if not check_gamepad_marker(native_commerce, True):
+                return 1
+        # Replay exact exported entry with the exclusive synthetic radio
+        # binding, then without any external input provider on the new SDK.
+        radio_stage = Path(directory) / "radio-entry"
+        radio_stage.mkdir()
+        shutil.copyfile(ROOT / "game/game.cpp", radio_stage / "game.cpp")
+        shutil.copyfile(ROOT / "tests/fixtures/radio/scene_bindings.hpp", radio_stage / "scene_bindings.hpp")
+        for mode in ("external", "shared") if shared_gamepad else ("external",):
+            radio = Path(directory) / ("radio-" + mode)
+            command = [compiler, "-std=c++23", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+                       "-Igame", "-I", str(include)]
+            command += ["-Itests/fixtures/radio"] if mode=="external" else ["-DPALMETTO_TEST_SHARED_GAMEPAD"]
+            command += [str(radio_stage / "game.cpp"), "tests/radio_module_tests.cpp", "-o", str(radio)]
+            if not run(command, "Compile synthetic radio entry "+mode) or not run([str(radio)], "Run synthetic radio entry "+mode):
+                return 1
+            if shared_gamepad and not check_gamepad_marker(radio, mode=="shared"):
                 return 1
         # Standalone and joined virtual transaction/accessory checks keep assert enabled.
         for index, source in enumerate(("tests/red_roo_tests.cpp", "tests/red_roo_context_integration_tests.cpp", "tests/pinna_pods_tests.cpp")):

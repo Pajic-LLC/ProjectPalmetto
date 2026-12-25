@@ -50,6 +50,7 @@ struct NowPlaying {
     sdk::AudioProgramSnapshot program{};
     bool tuned = false;
     float requested_gain = 0;
+    std::uint32_t sample_rate = 48000;
 };
 
 class Controller {
@@ -79,6 +80,9 @@ public:
     [[nodiscard]] bool selector_open() const noexcept { return selector_open_; }
     [[nodiscard]] Selection hovered() const noexcept { return hovered_; }
     [[nodiscard]] std::size_t station_count() const noexcept { return stations_.size(); }
+    [[nodiscard]] std::string_view station_label(StationId station) const noexcept {
+        return station<stations_.size()?std::string_view(stations_[station].label):std::string_view{};
+    }
 
     // Only start on explicitly dedicated, muted, stopped, unbound emitters in a fresh
     // authorized scene. A program snapshot cannot prove existing cue identity,
