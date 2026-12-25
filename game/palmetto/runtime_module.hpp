@@ -1,6 +1,9 @@
 #pragma once
 #include "scene_roles.hpp"
 #include "native_input.hpp"
+#if defined(PALMETTO_REQUIRE_VEHICLE_LAMPS) && !defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+#error "This vehicle lighting playtest requires the reviewed VICE vehicle lamp SDK."
+#endif
 #include "radio_port.hpp"
 #include "commerce_port.hpp"
 #include <algorithm>
@@ -51,6 +54,9 @@ class RuntimeModule {
     std::array<std::optional<NpcReaction>,8> npc_{};
     vice_bridge::AnimationRouter animation_;
     KeyboardRouter keyboard_;PadRouter pad_;SharedNativePad native_pad_;RadioPort radio_;CommercePort commerce_;
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+    sdk::VehicleLampDriver lamps_; bool drove_lamps_=false;
+#endif
     bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false;
     float yaw_=0,pitch_=0;
     std::chrono::steady_clock::time_point last_update_{};
@@ -85,6 +91,9 @@ class RuntimeModule {
         commerce_.cancel();
         keyboard_.reset(window_focus_);(void)pad_.step({},false,false,false);prior_pad_=false;
         neutral(c);
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+        if(ids_&&drove_lamps_){ lamps_.release(c,ids_->vehicle); drove_lamps_=false; }
+#endif
         if(ids_&&interactions_enabled_)for(auto id:ids_->npcs)if(vice_bridge::present(id))neutral_owned_dummy(c,id);
         radio_.cancel(host);
     }
@@ -268,14 +277,31 @@ public:
         }
         if(vice_bridge::route_existing_vehicle_controls(obs,out.movement)){
             auto drive=ControllerDrive{k.throttle,k.steering,k.brake};
+            [[maybe_unused]] bool drive_observed=true;
             if(prior_pad_){
                 if(p.shared_native){
                     const bool current=c.read_vehicle(obs.carrier,v)==sdk::Result::success&&v.size>=sizeof(v);
+                    drive_observed=current&&std::isfinite(v.forward_speed);
                     drive=current?controller_drive(p,v.forward_speed):ControllerDrive{};
                 }else drive={p.throttle,p.steering,p.brake};
             }
-            (void)c.control_vehicle(obs.carrier,drive.throttle,drive.steering,drive.brake);
+            const auto accepted=c.control_vehicle(obs.carrier,drive.throttle,drive.steering,drive.brake);
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+            if(accepted==sdk::Result::success&&drive_observed){
+                // An accepted emergency stop without telemetry is not a gear change.
+                // LT has already resolved to service braking or reverse. No pedal
+                // in an established gear must not switch off reversing lights.
+                const auto gear=drive.throttle<0?std::optional{true}:drive.throttle>0?std::optional{false}:std::nullopt;
+                (void)lamps_.apply(c,obs.carrier,prior_pad_?p.toggle_lamps:k.toggle_lamps,gear,drive.brake>0);
+                drove_lamps_=true;
+            }
+#else
+            (void)accepted;
+#endif
         }
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+        if(drove_lamps_&&!obs.game.attached){lamps_.release(c,ids_->vehicle);drove_lamps_=false;}
+#endif
         [[maybe_unused]] bool accepted_reaction=false;
         if(out.strike.reaction){
             const auto n=out.strike.reaction->target;
@@ -332,6 +358,9 @@ public:
         // VICE GameModuleLifecycle::stop callback is read-only. Do not issue
         // control writes here. The writable cancel path and host teardown own them.
         if(session_)session_->cancel_input();
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+        lamps_.forget();drove_lamps_=false;
+#endif
         keyboard_.reset(false);(void)pad_.step({},false,false,false);prior_pad_=false;
         native_pad_.reset_session();radio_.release_after_stop();commerce_.stop();started_=false;session_.reset();rig_.reset();
     }

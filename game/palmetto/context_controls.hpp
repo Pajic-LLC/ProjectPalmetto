@@ -190,7 +190,7 @@ public:
 // Semantic native edge bits match VICE's gamepad-v1 wire positions. The
 // separately compiled SDK witness asserts each position against the real enum.
 enum class PadEdge : std::uint32_t {
-    a=1U<<0U,b=1U<<1U,x=1U<<2U,y=1U<<3U,radio=1U<<8U,view=1U<<10U,
+    a=1U<<0U,b=1U<<1U,x=1U<<2U,y=1U<<3U,lights=1U<<6U,radio=1U<<8U,view=1U<<10U,
     l3=1U<<12U,r3=1U<<13U
 };
 inline constexpr std::uint32_t pad_edge(PadEdge b) noexcept{return static_cast<std::uint32_t>(b);}
@@ -207,7 +207,7 @@ struct PadSample {
 struct PadIntent {
     ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
-    bool use_x_available=false,use_x_held=false,shared_native=false;
+    bool use_x_available=false,use_x_held=false,shared_native=false,toggle_lamps=false;
 };
 struct ControllerDrive {float throttle=0,steering=0,brake=1;};
 inline ControllerDrive controller_drive(const PadIntent& p,float forward_speed) noexcept {
@@ -255,6 +255,7 @@ public:
                 radio_=true;out.radio_open=true;
             }
             out.radio_off=press(PadEdge::x,p.radio_off,previous_.radio_off);
+            out.toggle_lamps=p.observed_edges&&!radio_&&!p.radio_hold&&(p.pressed&pad_edge(PadEdge::lights));
             if(radio_){
                 out.radio_owns_input=true;
                 // Radio selection owns these face-button edges while mounted;
