@@ -122,7 +122,7 @@ public:
 enum class ContextHint : std::uint8_t { unavailable, on_foot, focusing_no_target, focusing_target, charging, striking, vehicle };
 struct ContextIntent {
     MovementIntent movement{};FocusIntent focus{};StrikeIntent strike{};
-    ContextHint hint=ContextHint::unavailable;bool charging=false;float charge_fraction=0;
+    ContextHint hint=ContextHint::unavailable;bool charging=false,strike_actions_available=false,vehicle_entry_available=false;float charge_fraction=0;
 };
 class ContextSession {
     Locomotion locomotion_;
@@ -157,13 +157,16 @@ public:
             else cancel_charge(); // missing/unresponsive input, never synthesize release
         }
         out.strike=strikes_.step(target_ready,out.focus.target,input.b_pressed&&!input.a_pressed&&!charging_&&!release,release,overlaps);
-        out.charging=charging_;out.charge_fraction=charging_?static_cast<float>(charge_)/static_cast<float>(tuning_.charge_ticks):0;
+        out.charging=charging_;out.strike_actions_available=target_ready&&!charging_&&strikes_.can_start();out.charge_fraction=charging_?static_cast<float>(charge_)/static_cast<float>(tuning_.charge_ticks):0;
         if(charging_||out.strike.lock_motion){
             motion.move={};motion.tail_brace=charging_||out.strike.kind==StrikeKind::kick;
             motion.hop_pressed=false;motion.interact_pressed=false;
         }
         if(!input.active||input.device_lost){motion.focused=false;motion.hop_pressed=motion.interact_pressed=motion.camera_pressed=false;}
+        out.vehicle_entry_available=context_ready&&!input.focus_held&&!charging_&&!out.strike.lock_motion&&settled(observed)&&
+            observed.vehicle_candidate&&magnitude(limited(observed.measured_velocity,locomotion_.parameters().sprint_speed))<=locomotion_.parameters().enter_max_speed;
         out.movement=locomotion_.step(motion,observed);
+        if(out.movement.mount!=MountIntent::none)out.vehicle_entry_available=false;
         if(charging_)out.movement.cue=MotionCue::kick_charge;
         else if(out.strike.phase!=StrikePhase::idle){
             const bool box=out.strike.kind==StrikeKind::punch;
@@ -189,7 +192,7 @@ struct PadSample {
     float lt=0,rt=0;Planar move{},look{};
 };
 struct PadIntent {
-    ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false;
+    ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
 };
 class PadRouter {
@@ -219,6 +222,7 @@ public:
             if(!p.radio_hold&&!radio_)radio_suppressed_=false;
             if(p.radio_hold&&!radio_&&!radio_suppressed_){radio_=true;out.radio_open=true;}
             if(radio_){
+                out.radio_owns_input=true;
                 // Radio selection owns these face-button edges while mounted;
                 // no boxing/kick/hop or camera/vehicle transition from them.
                 out.radio_cancel=p.b&&!previous_.b;out.radio_off=p.radio_off&&!previous_.radio_off;

@@ -1,8 +1,8 @@
 # Portable movement and interaction prototype
 
 This is **game-specific intent code, not an engine or playable game**. No scene,
-character asset, content package, audio, proprietary media, executable, gameplay
-module entrypoint or stable engine lock is included. The selected internal scene
+character asset, content package, audio, proprietary media, executable, or stable
+engine lock is included. An actual source-only game module entry is provided below. The selected internal scene
 and authored content are separately controlled and must never be copied here.
 
 ## Reproduce the portable checks
@@ -72,8 +72,8 @@ binding record for the authorized local scene's actor, camera, selected vehicle,
 seat/exit anchors, animation rig catalog and authored NPC identities. Require
 stable real IDs and host reads; don't invent a generic actor or use sample
 IDs from another game. The `vice_bridge.hpp` is an optional SDK-facing seam;
-not an exported `Game` implementation. A real entrypoint must instantiate
-`PrototypeSession` and call its `step` once in each verified 120 Hz gameplay
+not itself an exported `Game` implementation. The own module entry below instantiates
+`ContextSession` and calls its `step` once in each verified 120 Hz gameplay
 update, as implemented by VICE's existing authored fixed-step host. If an update
 is not known to represent one fixed tick, stop and reconcile that engine entry
 rather than silently duplicating or dropping ticks. The external camera-relative
@@ -123,7 +123,8 @@ require fresh neutral input; do not synthesize held controls.
    `Hop_Fast`, `Lean_Back`, `Tail_Kick` are accepted only if each exists uniquely
    with distinct actual indices and finite positive inspected durations. A hop choice stays continuous through observed
    takeoff/ascent/descent/landing, and restarts for a new observed cycle; the
-   profile does *not* claim a separate landing or seated clip. Missing mapping
+   profile does *not* invent a separate landing or seated clip. Optional real
+   `Drive_Seated` is used only when present in the exact cooked catalog. Missing mapping
    is unavailable; never pretend a visual is ready. `AnimationRouter` binds via
    the SDK's real `read_animation` / `control_animation`; it does not restart a
    completed one-shot cue every tick. Actual imported clips, durations, timing,
@@ -206,3 +207,166 @@ external measured inputs; defaults are deliberately abstract synthetic timing.
 NPCs receive a single game overlap event per accent: punch stagger, lighter kick
 or stronger comic recoil (normalized game cue, no injury/physical damage model).
 No actual rig, device, camera HUD render, contact or audio is verified here.
+
+## Actual module entry and original neutral stage
+
+The repository now includes its own `game/game.cpp` exported VICE `ModuleApi`
+entrypoint and local-first-person opt-in marker, `palmetto::RuntimeModule`,
+`SceneSpec` role resolution, and original neutral source generation. This is
+**not yet a native build or playtest**. The previous standalone intent/bridge
+checks remain independent. To compile the actual exported entry with the SDK
+and exercise its synthetic host callbacks:
+
+```sh
+c++ -std=c++23 -DNDEBUG -Wall -Wextra -Wpedantic -Werror -O2 -Igame \
+  -I/path/to/verified/VICE/engine/runtime/include \
+  game/game.cpp tests/module_entry_tests.cpp -o build/module_entry_tests
+./build/module_entry_tests
+python3 -B -m unittest discover -s tools/prototype -p 'test_*.py'
+python3 tools/prototype/stage_neutral.py --out build-neutral
+```
+
+The generator exclusively creates a new folder, copies only the original
+explicitly named game source files, and produces a `.viceproj`, a neutral
+`.vworld`, generated colored prism meshes, and a role receipt. No engine build,
+private assets, imported rig, audio, actual media, world fragment or native
+hardware is touched. A `neutral-scenery` material role here means generated
+vertex colors, not a qualified material shader or texture pipeline. The role
+IDs are new synthetic UUIDs bound consistently in the source and fixture;
+no actual private scene IDs are in Git. The test module must see the actual
+full-fidelity required authored player, explicit spawn marker, camera, terrain,
+vehicle and NPC UUIDs and SDK components; invalid/missing/duplicate IDs or
+malformed role snapshots refuse startup. No auto spawn, teleport or fallback
+legacy module. A bound rig always requires the actual cooked name/index/duration
+catalog and separately inspected marker timing. The neutral fixture has no rig
+and reports no animation claim, no station catalog and no audio claim.
+
+The exact actual VICE development workflow from source is `vice project validate
+<manifest>` followed by `vice project build <manifest>`. With a separately
+qualified engine CLI, after verifying the isolated stage, the next commands are:
+
+```sh
+/path/to/exact/vice project validate build-neutral/palmetto-neutral.viceproj
+/path/to/exact/vice project build build-neutral/palmetto-neutral.viceproj
+```
+
+A source-only stage does not prove these commands pass. Native runtime/cook and
+actual physics/render/inputs still require independent evidence; no native
+build, cook, scene parse or gameplay result is claimed by these source tests.
+Do not install/copy actual local rigs, music, private maps or existing game
+modules into any public source folder. For a private playtest stage, a separate
+owner-authorized scenery admission/export tool and explicit fresh `SceneSpec`
+header must replace the neutral fixture before actual cook. Inspect exact
+resource/collision/role/asset rights and runtime compatibility; no arbitrary
+legacy `.vworldc` or paired executable reuse. Player spawn, role UUIDs and all
+rig catalog/marker/input values must be drawn from independently verified local
+staging receipts. Engine source remains canonical; no stable lock is added.
+
+Actual VICE `runtime.cpp` at discovery only supplies 120 Hz fixed update when
+authored physics is enabled. `RuntimeModule` refuses variable/nonfinite delta,
+neutralizes known authored controls on input/attachment/scene loss and clears
+charge, focus, combo and prior device state. It also uses a one-second wall-time
+**input watchdog**, not a second simulation clock, to cancel held input across a
+silent pause/stall at the next writable update. Short silent host pauses without
+an event are not a verified capability of this SDK; focus loss, explicit
+inactivity and non-fixed update cancellation are tested. The existing world
+clock is read for the SDK local-first-person request. Camera route uses only
+real authored positions/anchors and actual VICE raycast results for neutral
+occlusion and focus LOS; private scene camera quality still needs a runtime
+review. The neutral visible primitives are not the target character art or map.
+HUD labels below are current debug-context cues, not a rendered final HUD.
+
+Actual SDK keyboard parity: F hold focus, Space hop or tap/hold/release kick,
+B comic box, E enter/exit, C view, Q sprint, W/A/S/D or arrows move, mouse look;
+R next radio station and X Off only in a mounted configured radio context.
+Actual Xbox provider field mapping was read from CRASHOUT main discovery
+`1a1d0fbd09d26513251a49e3dfe002e4ecfb33f9`, `game/radio_pad.hpp` Git blob
+`7ec1ba94bba3e5719e950addb23da88416e58d47`. The source-only stage can optionally
+reference that exact existing authorized external header without copying it:
+
+```sh
+python3 tools/prototype/stage_neutral.py --out build-neutral-pad \
+  --native-pad-header /authorized/external/game/radio_pad.hpp
+```
+
+The private generated header invokes its actual existing `poll()` once per
+writable gameplay tick and maps `south`, `cancel`, `north`, `view`, `hold`,
+`off`, trigger and stick fields. The original provider has Apple GameController
+and Windows XInput implementations; this integration does not vendor either
+platform implementation, issue OS inputs, or claim real hardware validation.
+Absent/unreviewed provider means no pad sample; keyboard remains usable.
+Disconnect/neutral-rearm, no repeated hold contacts and radio ownership are
+synthetically tested. The optional reviewed radio controller source may be
+present in the combined tree, but module binding only occurs if an explicit
+new dedicated stopped, muted, unbound local catalog is supplied. A previously
+bound program is read-only; no adopted/rebound receiver and no station content.
+
+An optional **synthetic smoke harness only** may provide a local uncommitted
+`game/palmetto/palmetto_smoke_observer.hpp`, define
+`PALMETTO_SYNTHETIC_SMOKE_OBSERVER` and implement this exact `noexcept` function:
+
+```cpp
+inline void palmetto_observe_synthetic_tick(
+    const palmetto::ContextIntent& intent,
+    const palmetto::vice_bridge::MotionReceipt& actual_dispatch,
+    const std::array<palmetto::NpcReactionPhase,8>& phases,
+    bool npc_reaction_accepted) noexcept;
+```
+
+The source does not contain a trace writer or include any observer by default.
+It passes an immutable intent plus actual SDK dispatch/reaction receipt only
+once per confirmed fixed update, for an isolated neutral fixture, not private
+scene tracing. Do not add the generated header or trace to Git.
+
+
+## Real-scene admission and radio ownership correction
+
+`SceneSpec::neutral_fixture=true` is legal only for the exact public neutral
+UUID role fixture, no imported rig/inspected timing or media and an actual SDK
+`no_animation` observation. Only that explicitly unrigged fixture may use the
+synthetic default timing and comic overlap envelope. Actual private stages set
+`neutral_fixture=false` and require independently reviewed rig geometry, actual
+cooked catalog (including tap/release/quick-box and matched static anticipation
+pose pair), actual initial animation index/name/duration readback, and reviewed
+clip marker durations matching the configured rate-one tick timing. This source
+cannot itself certify private authoring/visual evidence; the private intake
+must supply it. Actual geometry/marker proof does not establish contact.
+
+For real-stage contextual interactions, additionally require an explicit
+`InteractionProfile` with reviewed game-only radius/vertical overlap envelope
+and actual reviewed actor plus each authored NPC capsule height/radius. The
+module verifies those against live SDK reads and rechecks during fixed updates;
+profile drift or unavailable LOS/readback cancels contextual targeting rather
+than allowing a generic bubble. No real-scene synthetic fallback. A real stage
+may instead explicitly set `disable_interactions=true` and leave the profile
+empty: this permits reviewed movement, camera and vehicle testing only, with
+no focus target, boxing, charged kick or NPC reaction. That interim configuration
+is not a complete requested playtest. Missing or conflicting configuration fails
+closed on module start. Actual collision and native visual/contact acceptance
+remain separate, even with a reviewed game overlap profile.
+
+The module exposes `ContextIntent::strike_actions_available` and
+`vehicle_entry_available` as current readiness data, not a visual HUD. Vehicle
+entry candidate is distance-checked against actual current carrier seat anchor;
+engine attachment still performs its own authoritative eligibility checks.
+
+Radio module adapter preserves existing owned station/cabin state if an
+attempted new target's metadata is temporarily unavailable. It never disables
+and loses ownership while the old station may remain audible. A genuine
+mutating/host failure triggers best-effort close/mute in the writable callback,
+with explicit unconfirmed silence on failure. VICE's actual `on_stop` callback
+is read-only; release local state without claiming or attempting host control
+writes there. Writable focus/update/device-loss cancellation neutralizes known
+actor/vehicle and owned radio. A real teardown must own scene lifecycle.
+Malformed undersized Event and Frame records reject access. Optional exact
+reviewed #3 radio source port regression is a separate synthetic test:
+
+```sh
+c++ -std=c++23 -DNDEBUG -Wall -Wextra -Wpedantic -Werror -O2 -Igame \
+  -I/path/to/verified/VICE/engine/runtime/include \
+  tests/radio_port_tests.cpp -o build/radio_port_tests
+./build/radio_port_tests
+```
+
+It requires the actual reviewed `radio.hpp` in the combined source tree; there
+is no fake controller fallback. Test audio program snapshots are synthetic only.

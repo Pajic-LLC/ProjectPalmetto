@@ -80,6 +80,13 @@ void test_npc_reaction_distinction(){
     CHECK(p.accepts_reaction()&&p.apply({2,3,ReactionStyle::punch_stagger,0.25F,2}));
     CHECK(!p.apply({2,3,ReactionStyle::punch_stagger,0.25F,2}));
 }
+void test_authoritative_readiness_flags(){
+    ContextSession s;auto i=aiming();auto o=ground();o.vehicle_candidate=true;
+    auto r=step(s,i,o);CHECK(r.strike_actions_available&&!r.vehicle_entry_available);
+    o.support=Support::airborne;r=step(s,i,o);CHECK(!r.strike_actions_available);
+    o=ground();o.vehicle_candidate=true;r=step(s,{},o);CHECK(r.vehicle_entry_available&&!r.strike_actions_available);
+    o.measured_velocity={8,0};r=step(s,{},o);CHECK(!r.vehicle_entry_available);
+}
 void test_gamepad_rearm_hysteresis_and_actions(){
     PadRouter pad;PadSample p;p.connected=true;p.a=true;auto r=pad.step(p,true,false,true);CHECK(!r.pad_ready&&!r.actions.a_pressed);
     p.a=false;(void)pad.step(p,true,false,true);p.lt=0.3F;p.a=p.b=true;r=pad.step(p,true,false,true);
@@ -104,6 +111,6 @@ void test_vehicle_radio_ownership_and_cancel(){
 }
 int main(){const std::array tests={test_focus_selection_hold_release_loss,test_outside_focus_a_hop_and_focused_tap,test_charge_partial_full_overhold,
     test_cancel_unresponsive_and_device_loss,test_punch_contact_queue_and_charge_priority,test_target_loss_after_release_no_hit,test_npc_reaction_distinction,
-    test_gamepad_rearm_hysteresis_and_actions,test_vehicle_radio_ownership_and_cancel};
+    test_authoritative_readiness_flags,test_gamepad_rearm_hysteresis_and_actions,test_vehicle_radio_ownership_and_cancel};
     unsigned count=0;for(auto t:tests){try{t();++count;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
     std::cout<<count<<" contextual control cases passed (synthetic device, targets and comic reactions)\n";}

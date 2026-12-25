@@ -15,10 +15,13 @@ import tempfile
 EXPECTED_HEADER_BLOB = "815a522967a0052dca062d886ad43bc7020f4411"
 ROOT = Path(__file__).resolve().parent.parent
 CPP_CASES = (
-    ("tests/prototype_tests.cpp", "c++20", False),
-    ("tests/vice_bridge_tests.cpp", "c++23", True),
-    ("tests/context_controls_tests.cpp", "c++20", False),
-    ("tests/radio_controller_tests.cpp", "c++20", True),
+    (("tests/prototype_tests.cpp",), "c++20", False),
+    (("tests/vice_bridge_tests.cpp",), "c++23", True),
+    (("tests/context_controls_tests.cpp",), "c++20", False),
+    (("tests/radio_controller_tests.cpp",), "c++20", True),
+    (("tests/readability_hud_tests.cpp",), "c++20", False),
+    (("game/game.cpp", "tests/module_entry_tests.cpp"), "c++23", True),
+    (("tests/radio_port_tests.cpp",), "c++23", True),
 )
 
 
@@ -73,17 +76,26 @@ def main() -> int:
                 "-s", "tools/local_scene", "-p", "test_*.py"],
                "Local-reference synthetic tests"):
         return 1
+    if not run([sys.executable, "-B", "-m", "unittest", "discover",
+                "-s", "tools/prototype", "-p", "test_*.py"],
+               "Original neutral staging synthetic tests"):
+        return 1
+    if not run([sys.executable, "-B", "-m", "unittest", "discover",
+                "-s", "tools/native_smoke", "-p", "test_*.py"],
+               "Native-smoke trace/custody synthetic tests (no native runner)"):
+        return 1
     with tempfile.TemporaryDirectory(prefix="palmetto-source-fixtures-") as directory:
-        for index, (source, standard, needs_sdk) in enumerate(CPP_CASES):
+        for index, (sources, standard, needs_sdk) in enumerate(CPP_CASES):
             binary = Path(directory) / f"fixture-{index}"
             command = [compiler, f"-std={standard}", "-O2", "-DNDEBUG",
                        "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Igame"]
             if needs_sdk:
                 command += ["-I", str(include)]
-            command += [source, "-o", str(binary)]
-            if not run(command, f"Compile {source}"):
+            command += [*sources, "-o", str(binary)]
+            label = " + ".join(sources)
+            if not run(command, f"Compile {label}"):
                 return 1
-            if not run([str(binary)], f"Run {source}"):
+            if not run([str(binary)], f"Run {label}"):
                 return 1
     print("All portable source fixtures passed; no native engine/scene/audio run.")
     return 0

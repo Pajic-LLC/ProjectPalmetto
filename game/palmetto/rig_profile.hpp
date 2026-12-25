@@ -16,7 +16,7 @@ struct ClipBinding {
 class CandidateRigProfile {
     std::uint32_t idle_=0,hop_=0,fast_hop_=0,brace_=0,kick_=0,box_=0;
     double kick_duration_=0;
-    std::optional<NamedClip> tap_,release_,quick_box_,anticipate_low_,anticipate_full_;
+    std::optional<NamedClip> tap_,release_,quick_box_,drive_seated_,anticipate_low_,anticipate_full_;
     std::uint32_t selected_kick_=0;
     MotionCue previous_=MotionCue::unavailable;
     std::uint64_t hop_instance_=0,kick_instance_=0,box_instance_=0;
@@ -34,6 +34,10 @@ public:
     // Candidate names are semantic labels only, not a visual acceptance or
     // bundling of the source rig. Missing/ambiguous catalog entries fail closed.
     double kick_duration_seconds() const noexcept {return kick_duration_;}
+    std::optional<std::array<double,3>> contextual_clip_durations() const noexcept {
+        if(!tap_||!release_||!quick_box_)return std::nullopt;
+        return std::array<double,3>{tap_->duration_seconds,release_->duration_seconds,quick_box_->duration_seconds};
+    }
     static std::optional<CandidateRigProfile> from_cooked_catalog(std::span<const NamedClip> catalog) noexcept {
         if(catalog.empty()||catalog.size()>256)return std::nullopt;
         for(std::size_t i=0;i<catalog.size();++i){
@@ -50,7 +54,7 @@ public:
         // Store only immutable numeric metadata for optional clips; discard names
         // from callers whose catalog may have a short lifetime.
         const auto optional_clip=[&](std::string_view name)->std::optional<NamedClip>{auto item=get(name);if(item)item->name={};return item;};
-        p.tap_=optional_clip("Tail_Kick_Tap");p.release_=optional_clip("Tail_Kick_Release");p.quick_box_=optional_clip("Box_Quick");
+        p.tap_=optional_clip("Tail_Kick_Tap");p.release_=optional_clip("Tail_Kick_Release");p.quick_box_=optional_clip("Box_Quick");p.drive_seated_=optional_clip("Drive_Seated");
         p.anticipate_low_=optional_clip("Tail_Kick_Anticipate_Low");p.anticipate_full_=optional_clip("Tail_Kick_Anticipate_Full");
         return p;
     }
@@ -88,7 +92,8 @@ public:
         if(cue==MotionCue::kick_charge)return {true,brace_,1,false,4,0};
         if(cue==MotionCue::idle||cue==MotionCue::gather)return {true,idle_,1,true,3,0};
         if(cue==MotionCue::tail_brace)return {true,brace_,1,false,4,0};
-        // No verified seated/unavailable clip. Do not pretend there is one.
+        if(cue==MotionCue::seated&&drive_seated_)return {true,drive_seated_->index,1,true,6,0};
+        // No verified seated clip unless externally supplied.
         return {};
     }
 };
