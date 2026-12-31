@@ -19,10 +19,10 @@ endif()
 # Optional compile/test against a separately provided exact VICE SDK header.
 # Never fetch a floating engine in this target. The unreleased-game pin lives
 # in vice.lock.json and currently names VICE main
-# d33ac0be535b86ab8774172d21bb125f6a0e3e67.
+# 64596b90ca5709225cf74b53b7c6b545487f9e94.
 # include <VICE checkout>/engine/runtime/include
 # See docs/vice-main-pin.md.
-set(PALMETTO_VICE_PIN_SHA "d33ac0be535b86ab8774172d21bb125f6a0e3e67" CACHE STRING
+set(PALMETTO_VICE_PIN_SHA "64596b90ca5709225cf74b53b7c6b545487f9e94" CACHE STRING
     "Exact VICE commit SHA from vice.lock.json")
 set(PALMETTO_VICE_MODULE_INCLUDE "" CACHE PATH
     "External VICE runtime include directory for the vice.lock.json SHA")
