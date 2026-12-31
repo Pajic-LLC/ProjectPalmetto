@@ -1,5 +1,47 @@
 #pragma once
 #include "arcade_reactions.hpp"
+#if defined(__has_include) && __has_include(<vice/runtime/explicit_foot_pace.hpp>)
+#include <vice/runtime/explicit_foot_pace.hpp>
+#else
+namespace palmetto::shared_walk {
+enum class FootPace : std::uint8_t { walk, jog, sprint };
+struct PaceButton { bool held=false, pressed=false, released=false; };
+class RepeatedPressPace {
+    static constexpr unsigned tap_hold_limit=36, tap_gap_limit=48, sprint_timeout=54;
+    unsigned held_ticks_=0, age_since_tap_=tap_gap_limit+1, sprint_left_=0;
+    bool previous_held_=false, blocked_=false, press_admitted_=false;
+    void forget() noexcept { held_ticks_=0; age_since_tap_=tap_gap_limit+1; sprint_left_=0; press_admitted_=false; }
+public:
+    void reset() noexcept { forget(); previous_held_=blocked_=false; }
+    FootPace step(PaceButton in, bool eligible, bool moving) noexcept {
+        if(!eligible){ forget(); previous_held_=in.held; blocked_=in.held; return FootPace::walk; }
+        if(blocked_){ if(!in.held){ blocked_=false; previous_held_=false; } return FootPace::walk; }
+        bool consistent=(in.pressed&&in.released&&!in.held&&!previous_held_)||
+            (!in.pressed&&!in.released&&in.held==previous_held_)||
+            (in.pressed&&!in.released&&in.held&&!previous_held_)||
+            (in.released&&!in.pressed&&!in.held&&previous_held_);
+        if(!consistent){ forget(); previous_held_=in.held; blocked_=in.held; return FootPace::walk; }
+        if(age_since_tap_<=tap_gap_limit)++age_since_tap_;
+        if(sprint_left_)--sprint_left_;
+        if(!moving){ age_since_tap_=tap_gap_limit+1; sprint_left_=0; }
+        if(in.pressed){
+            held_ticks_=0; press_admitted_=moving;
+            if(moving&&age_since_tap_<=tap_gap_limit)sprint_left_=sprint_timeout;
+        }
+        if(in.held)held_ticks_=std::min(held_ticks_+1,tap_hold_limit+1);
+        if(in.released){
+            if(moving&&press_admitted_&&held_ticks_<=tap_hold_limit)age_since_tap_=0;
+            held_ticks_=0; press_admitted_=false;
+        }
+        previous_held_=in.held;
+        if(!moving)return FootPace::walk;
+        if(sprint_left_>0)return FootPace::sprint;
+        if(in.held)return FootPace::jog;
+        return FootPace::walk;
+    }
+};
+}
+#endif
 #include <array>
 #include <optional>
 #include <limits>
@@ -199,6 +241,7 @@ struct PadSample {
     float lt=0,rt=0;Planar move{},look{};
     // Only a verified provider may advertise the actual west-button field.
     bool use_x_available=false,use_x_held=false;
+    bool handbrake=false,look_back=false;
     // Optional real accepted-update edge accumulation from the shared VICE
     // provider. Legacy verified held-only providers retain old behavior.
     bool observed_edges=false,observed_neutral=false;
@@ -207,7 +250,7 @@ struct PadSample {
 struct PadIntent {
     ContextActions actions{};bool pad_ready=false,radio_open=false,radio_cancel=false,radio_confirm=false,radio_off=false,radio_owns_input=false;
     float throttle=0,steering=0,brake=0;Planar look{};
-    bool use_x_available=false,use_x_held=false,shared_native=false,toggle_lamps=false;
+    bool use_x_available=false,use_x_held=false,shared_native=false,toggle_lamps=false,handbrake=false,look_back=false;
 };
 struct ControllerDrive {float throttle=0,steering=0,brake=1;};
 inline ControllerDrive controller_drive(const PadIntent& p,float forward_speed) noexcept {
@@ -221,19 +264,22 @@ inline ControllerDrive controller_drive(const PadIntent& p,float forward_speed) 
 }
 class PadRouter {
     PadSample previous_{};bool ready_=false,aim_=false,radio_=false,radio_suppressed_=false;
+    bool explicit_controller_pace_=false;
+    shared_walk::RepeatedPressPace pace_{};
     static bool neutral(PadSample p) noexcept {
         if(p.observed_edges)return p.observed_neutral&&!p.observed_buttons&&!p.pressed&&!p.released;
         return !p.a&&!p.b&&!p.y&&!p.view&&!p.radio_hold&&!p.radio_off&&(!p.use_x_available||!p.use_x_held)&&std::isfinite(p.lt)&&std::isfinite(p.rt)&&p.lt>=0&&p.rt>=0&&p.lt<0.1F&&p.rt<0.1F&&
                finite(p.move)&&finite(p.look)&&magnitude(p.move)<0.15F&&magnitude(p.look)<0.15F;
     }
 public:
+    explicit PadRouter(bool explicit_pace=false) noexcept : explicit_controller_pace_(explicit_pace) {}
     PadIntent step(PadSample p,bool window_focused,bool attached,bool active) noexcept {
         PadIntent out{};out.actions.active=active;out.actions.movement.focused=window_focused;
         if(!p.connected||!window_focused||!active||!std::isfinite(p.lt)||!std::isfinite(p.rt)||!finite(p.move)||!finite(p.look)){
-            out.actions.device_lost=ready_;ready_=false;aim_=radio_=radio_suppressed_=false;previous_={};return out;
+            out.actions.device_lost=ready_;ready_=false;aim_=radio_=radio_suppressed_=false;previous_={};pace_.reset();return out;
         }
         if(!ready_){if(neutral(p)){ready_=true;previous_=p;}return out;}
-        out.pad_ready=true;out.shared_native=p.observed_edges;out.look=limited(p.look,1);auto& actions=out.actions;
+        out.pad_ready=true;out.shared_native=p.observed_edges;out.look=limited(p.look,1);out.handbrake=p.handbrake;out.look_back=p.look_back;auto& actions=out.actions;
         const auto press=[&](PadEdge b,bool held,bool before){return p.observed_edges?(p.pressed&pad_edge(b))!=0:held&&!before;};
         const auto release=[&](PadEdge b,bool held,bool before){return p.observed_edges?(p.released&pad_edge(b))!=0:!held&&before;};
         actions.movement.move=limited(p.move,1);actions.movement.interact_pressed=press(PadEdge::y,p.y,previous_.y);
@@ -244,7 +290,16 @@ public:
             aim_=aim_?p.lt>0.15F:p.lt>=0.25F;
             actions.focus_held=aim_;actions.a_held=p.a;actions.a_pressed=press(PadEdge::a,p.a,previous_.a);
             actions.a_released=release(PadEdge::a,p.a,previous_.a);actions.b_pressed=press(PadEdge::b,p.b,previous_.b);
-            actions.movement.sprint=p.rt>0.5F;
+            actions.movement.analog_control=true;
+            if(explicit_controller_pace_){
+                const bool pace_ok=!aim_&&!p.b&&!(p.rt>0.5F);
+                const auto pace=pace_.step({p.a,actions.a_pressed,actions.a_released},pace_ok,magnitude(actions.movement.move)>0.07F);
+                actions.movement.explicit_pace=true;
+                actions.movement.jog=pace_ok&&pace==shared_walk::FootPace::jog;
+                actions.movement.sprint=pace_ok&&pace==shared_walk::FootPace::sprint;
+            }else{
+                actions.movement.sprint=p.rt>0.5F;
+            }
         }else{
             aim_=false;out.throttle=std::clamp(p.rt,0.0F,1.0F);out.steering=std::clamp(p.move.x,-1.0F,1.0F);out.brake=std::clamp(p.lt,0.0F,1.0F);
             if(!p.radio_hold&&!radio_)radio_suppressed_=false;

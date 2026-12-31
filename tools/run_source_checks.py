@@ -28,6 +28,7 @@ CPP_CASES = (
     (("tests/wardrobe_tests.cpp",), "c++20", False),
     (("game/game.cpp", "tests/module_entry_tests.cpp"), "c++23", True),
     (("tests/radio_port_tests.cpp",), "c++23", True),
+    (("tests/latest_gameplay_tests.cpp",), "c++23", True),
 )
 
 

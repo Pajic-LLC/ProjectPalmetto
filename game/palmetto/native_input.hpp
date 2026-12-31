@@ -20,6 +20,7 @@ template<class NativePad> PadSample map_existing_native_pad(const NativePad& p) 
 class SharedNativePad final {
     std::uint64_t last_sequence_=0;
     std::uint32_t last_buttons_=0;
+    std::optional<vice::runtime::module::GamepadSnapshot> trusted_{};
     bool have_buttons_=false;
     static bool axis(float x,float lo,float hi) noexcept{return std::isfinite(x)&&x>=lo&&x<=hi;}
     static Planar stick(float x,float y) noexcept {
@@ -69,7 +70,8 @@ class SharedNativePad final {
         return p;
     }
 public:
-    void reset_session() noexcept {last_sequence_=0;have_buttons_=false;last_buttons_=0;}
+    void reset_session() noexcept {last_sequence_=0;have_buttons_=false;last_buttons_=0;trusted_.reset();}
+    [[nodiscard]] const std::optional<vice::runtime::module::GamepadSnapshot>& trusted_snapshot() const noexcept {return trusted_;}
     // If the old SDK lacks the member, this branch is discarded. If a new
     // SDK is compiled but an older host supplies a smaller table, no tail
     // access or read occurs; Context independently checks it again.
@@ -84,11 +86,11 @@ public:
         }
     }
 };
-struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false,toggle_lamps=false;float throttle=0,steering=0,brake=0;};
+struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false,toggle_lamps=false,handbrake=false,signature_held=false;float throttle=0,steering=0,brake=0;};
 class KeyboardRouter {
     using Key=vice::runtime::module::Key;
     std::array<bool,128> held_{};
-    bool focused_=true,a_press_=false,a_release_=false,b_press_=false,y_press_=false,view_press_=false,radio_next_=false,radio_off_=false,lamp_press_=false;
+    bool focused_=true,a_press_=false,a_release_=false,b_press_=false,y_press_=false,view_press_=false,radio_next_=false,radio_off_=false,lamp_press_=false,jog_=false;
     bool down(Key id) const noexcept {const auto index=static_cast<std::size_t>(id);return index<held_.size()&&held_[index];}
 public:
     void reset(bool focused=true) noexcept {
@@ -117,8 +119,8 @@ public:
         const float side=static_cast<float>(down(Key::d)||down(Key::right))-static_cast<float>(down(Key::a)||down(Key::left));
         if(focused_&&active){
             i.movement.move=limited({side,forward},1);i.movement.interact_pressed=y_press_;i.movement.camera_pressed=view_press_;
-            if(mounted){out.toggle_lamps=lamp_press_;out.throttle=forward;out.steering=side;out.brake=down(Key::space)?1.0F:0.0F;out.radio_next=radio_next_;out.radio_off=radio_off_;}
-            else{out.use_x_held=down(Key::x)||radio_off_;i.focus_held=down(Key::f);i.a_held=down(Key::space);i.a_pressed=a_press_;i.a_released=a_release_;i.b_pressed=b_press_;i.movement.sprint=down(Key::q);}
+            if(mounted){out.toggle_lamps=lamp_press_;out.throttle=forward;out.steering=side;out.brake=down(Key::space)?1.0F:0.0F;out.handbrake=down(Key::space);out.radio_next=radio_next_;out.radio_off=radio_off_;}
+            else{out.use_x_held=down(Key::x)||radio_off_;out.signature_held=down(Key::k);i.focus_held=down(Key::f);i.a_held=down(Key::space);i.a_pressed=a_press_;i.a_released=a_release_;i.b_pressed=b_press_;i.movement.jog=jog_;i.movement.sprint=down(Key::q);}
         }
         a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=lamp_press_=false;
         return out;

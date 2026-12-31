@@ -5,6 +5,7 @@
 #include "commerce_spec.hpp"
 #include "radio_display.hpp"
 #include "local_radio_provider.hpp"
+#include "signature_emote.hpp"
 #include <span>
 #include <string_view>
 #include <array>
@@ -27,6 +28,7 @@ inline std::optional<sdk::EntityId> parse_uuid(std::string_view text) noexcept {
 struct RadioCueSpec {std::string_view entity,title,creator;};
 struct RadioStationSpec {std::string_view output,label;std::span<const RadioCueSpec> cues;std::uint64_t initial_phase=0;};
 struct CapsuleGeometry {float height=0,radius=0;};
+struct VehicleOrbitBox { sdk::Vector3 minimum{}, maximum{}; };
 struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};InteractionWindow window{};};
 inline bool valid_capsule(CapsuleGeometry capsule) noexcept {
     return std::isfinite(capsule.height)&&std::isfinite(capsule.radius)&&capsule.radius>0&&capsule.height>2*capsule.radius&&capsule.height<=20;
@@ -51,6 +53,9 @@ struct SceneSpec {
     std::span<const radio_display::Selection> radio_wheel_slots{}; // exact optional sparse positions
     radio_display::Observer radio_observer=nullptr;
     radio_display::LocalRadioSpec local_radio{};
+    SignatureEmoteAdmission signature_emote{};
+    std::optional<VehicleOrbitBox> vehicle_orbit_bounds{};
+    bool enable_drivetrain_hud=true;
 };
 struct SceneRoles {
     sdk::EntityId project{},environment{},spawn{},actor{},camera{},vehicle{},radio_probe{};
@@ -84,7 +89,7 @@ inline std::optional<SceneRoles> resolve_roles(const SceneSpec& spec) noexcept {
     return result;
 }
 inline bool exact_neutral_fixture(const SceneSpec& s) noexcept {
-    return s.neutral_fixture&&!s.disable_interactions&&!s.reviewed_rig_geometry&&!s.reviewed_static_charge_pair&&!s.interaction&&s.cooked_rig.empty()&&!s.inspected_timing&&
+    return s.neutral_fixture&&!signature_requested(s.signature_emote)&&!s.disable_interactions&&!s.reviewed_rig_geometry&&!s.reviewed_static_charge_pair&&!s.interaction&&s.cooked_rig.empty()&&!s.inspected_timing&&
         s.own_radio.empty()&&!s.local_radio.present()&&s.radio_wheel_slots.empty()&&!s.radio_observer&&s.existing_radio_probe.empty()&&s.require_fresh_spawn&&
         s.project=="a2cdfdf3-6cd6-5b14-ab10-0b71f185f61d"&&s.environment=="209a209f-3796-5790-9afc-7861030106e1"&&
         s.spawn=="957dbcc9-1c9a-5ed4-8c43-3f3f370b854e"&&s.actor=="01e897f3-5206-5707-b6e6-c01b5f54ad8c"&&
