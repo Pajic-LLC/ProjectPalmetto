@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repository": "https://github.com/Pajic-LLC/VICE.git",
-  "revision": "64596b90ca5709225cf74b53b7c6b545487f9e94",
+  "revision": "46a0a1c1ba529603c9b12054165c8382a8feacaa",
   "channel": "main",
   "module_api_blob": "82909460156733b946a611d1176c1ba5c510b32e",
   "module_include": "engine/runtime/include",
