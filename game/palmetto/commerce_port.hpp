@@ -95,6 +95,7 @@ class CommercePort {
         if(red_enabled_)transaction_=red_.step(spec_.generation,frame_,context);
     }
 public:
+    [[nodiscard]] bool enabled() const noexcept {return enabled_;}
     [[nodiscard]] bool start(sdk::Context& c,const SceneSpec& scene,const SceneRoles& ids) noexcept {
         stop();
         if(!scene.commerce.enabled)return true;
@@ -161,6 +162,45 @@ public:
         edge_.cancel();if(wardrobe_)wardrobe_->cancel_pending_costumes();cue_requests_={};prior_cue_requests_={};evidence_={};evidence_verified_=false;
         if(open_){if(!dispatched_)red_tick();open_=false;dispatched_=true;}
         last_use_=UseTarget::none;last_domain_=PickupDomain::none;pickup_committed_=inventory_committed_=false;transaction_={};publish();
+    }
+    enum class XDisposition : std::uint8_t {ordinary,commerce,blocked};
+    // rig40 routing for the physical X edge: ordinary X hops, commerce X uses.
+    [[nodiscard]] XDisposition preflight_x(sdk::Context& c,const sdk::HostApi* host,const sdk::EntitySnapshot& actor,
+        const CharacterObservation& observed,const ContextActions& actions,bool x_available,bool competing) noexcept {
+        const bool valid=actions.active&&actions.movement.focused&&x_available&&!actions.device_lost&&settled(observed)&&
+            !actions.focus_held&&!actions.movement.interact_pressed&&!actions.movement.hop_pressed&&
+            !actions.movement.kick_pressed&&!actions.a_pressed&&!actions.a_held&&!actions.b_pressed&&!competing;
+        if(!enabled_)return valid?XDisposition::ordinary:XDisposition::blocked;
+        if(!open_||dispatched_)return XDisposition::blocked;
+        if(!valid)return XDisposition::blocked;
+        CommerceEvidence proof{};
+        const bool verified=spec_.evidence&&spec_.evidence(host,view(),proof)&&proof.scene==spec_.generation&&proof.activation==activation_&&proof.frame==frame_;
+        if(!verified)return XDisposition::ordinary;
+        if(proof.inventory_command!=WardrobeCommand::none)return XDisposition::blocked;
+        wardrobe::PickupObservations options{};
+        for(unsigned i=0;i<proof.garments.size();++i){
+            const auto& x=proof.garments[i];const auto expected=proxy_for(x.item);
+            if(!x.actually_presented||!vice_bridge::present(expected)||!vice_bridge::equal(x.proxy,expected))continue;
+            unsigned duplicates=0;for(const auto& y:proof.garments)if(y.item.id==x.item.id&&y.item.scene==x.item.scene)++duplicates;
+            if(duplicates!=1)continue;
+            if(auto distance=reachable(c,actor,expected))options[i]={frame_,x.item,true,true,*distance};
+        }
+        const bool domain_valid=proof.pickup_domain==PickupDomain::none||proof.pickup_domain==PickupDomain::wardrobe;
+        auto choice=domain_valid?wardrobe_->nearest(options):std::nullopt;
+        if(proof.selected_garment.id){
+            choice.reset();
+            if(domain_valid){for(const auto& o:options)if(o.item==proof.selected_garment){
+                wardrobe::PickupObservations exact{};exact[0]=o;choice=wardrobe_->nearest(exact);break;
+            }}
+        }
+        const auto vendor_distance=red_enabled_&&proof.vendor_presented&&vice_bridge::equal(vendor_,proof.vendor)?reachable(c,actor,vendor_):std::nullopt;
+        const auto drink=red_.snapshot();
+        const bool purchase=vendor_distance.has_value()&&!drink.has_can;
+        const bool consume=red_enabled_&&drink.has_can&&!drink.active();
+        const bool motion=std::abs(observed.vertical_velocity)<=.15F&&magnitude(observed.measured_velocity)<=red_roo::transaction_speed_limit;
+        if(!motion)return (purchase||consume)?XDisposition::blocked:XDisposition::ordinary;
+        if(proof.pickup_domain==PickupDomain::pinna)return XDisposition::blocked;
+        return (choice.has_value()||purchase||consume)?XDisposition::commerce:XDisposition::ordinary;
     }
     void observe_use(sdk::Context& c,const sdk::HostApi* host,const sdk::EntitySnapshot& actor,
         const CharacterObservation& observed,const ContextIntent& intent,const ContextActions& actions,

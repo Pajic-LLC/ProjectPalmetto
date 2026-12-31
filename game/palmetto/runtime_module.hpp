@@ -78,15 +78,16 @@ class RuntimeModule {
 #if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
     sdk::VehicleLampDriver lamps_; bool drove_lamps_=false;
 #endif
-    bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false;
+    bool started_=false,window_focus_=true,prior_pad_=false,reported_bad_tick_=false,prior_seated_=false;
+    bool arcade_assist_=false;
     float yaw_=0,pitch_=0;
     std::chrono::steady_clock::time_point last_update_{};
-    bool pause_pending_=false;
+    bool pause_pending_=false,x_physical_latched_=false,x_action_admitted_=false;
     float interaction_radius_=0,interaction_vertical_=0;bool interactions_enabled_=false;
     ContextHint last_hint_=ContextHint::unavailable;
     static const char* hint(ContextHint h) noexcept {
         switch(h){
-            case ContextHint::on_foot:return "Palmetto: LT / F focus; A / Space hop; Y / E enter; View / C camera.";
+            case ContextHint::on_foot:return "Palmetto: LT / F focus; B box; RT+A kick; A hold jog / tap repeatedly sprint; Space sprint; X hop/use; Y / E enter; View / C camera.";
             case ContextHint::focusing_target:return "Palmetto: B / B quick box; A / Space tap or hold/release comic kick.";
             case ContextHint::focusing_no_target:return "Palmetto: focus has no visible eligible game target.";
             case ContextHint::charging:return "Palmetto: charge held, release A / Space for comic kick.";
@@ -195,12 +196,14 @@ public:
                 if(!shape_matches(ids_->actor,spec_.interaction->actor))return false;
                 for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n])&&!shape_matches(ids_->npcs[n],spec_.interaction->npcs[n]))return false;
                 interaction_radius_=spec_.interaction->radius;interaction_vertical_=spec_.interaction->vertical;interactions_enabled_=true;
+                arcade_assist_=spec_.interaction->arcade_proximity_assist;
             }else{
                 interactions_enabled_=false;
                 context.log(sdk::LogLevel::warning,"Palmetto private movement-only stage: NPC interaction geometry unqualified; focus and strikes disabled.");
             }
         }
-        session_.emplace(Parameters{},spec_.inspected_timing.value_or(StrikeParameters{}));
+        session_.emplace(Parameters{},spec_.inspected_timing.value_or(StrikeParameters{}),arcade_assist_);
+        pad_.configure_arcade(arcade_assist_);keyboard_.configure_arcade(arcade_assist_);
         for(unsigned n=0;n<ids_->npcs.size();++n)if(vice_bridge::present(ids_->npcs[n]))npc_[n].emplace(n+1);
         if(!commerce_.start(context,spec_,*ids_)){context.log(sdk::LogLevel::error,"Palmetto: explicit commerce roles or activation unavailable.");return false;}
         if(!radio_.start(host,spec_,*ids_)){commerce_.stop();radio_.close_writable(host);context.log(sdk::LogLevel::error,"Palmetto: explicit radio catalog unavailable or not owned.");return false;}
@@ -237,7 +240,11 @@ public:
                 std_camera_.mouse_move(static_cast<float>(e.delta_x),static_cast<float>(e.delta_y),false);
             if(window_focus_&&e.kind==sdk::EventKind::key&&(e.flags&1U)!=0&&(e.flags&2U)==0){
                 const auto kk=static_cast<sdk::Key>(e.code);
-                if(kk==sdk::Key::r)std_camera_.nudge(0.26179939F,false);
+                const bool owner=false; // keyboard camera keys; pad radio ownership is resolved per update
+                if(!owner&&(kk==sdk::Key::q||kk==sdk::Key::r))std_camera_.nudge(kk==sdk::Key::q?-0.26179939F:0.26179939F,owner);
+                if(!owner&&kk==sdk::Key::b&&!arcade_assist_&&!keyboard_.focus_held()&&!prior_seated_)std_camera_.shoulder();
+                if(!owner&&kk==sdk::Key::z)std_camera_.change_fov(-0.06981317F,owner);
+                if(!owner&&(kk==sdk::Key::v||kk==sdk::Key::n)&&ids_){sdk::EntitySnapshot actor{};if(read_spatial(c,ids_->actor,actor))std_camera_.inspect(actor,kk==sdk::Key::n,owner);}
             }
         }else
 #endif
@@ -272,8 +279,11 @@ public:
         // shared native provider; never poll both in the same update.
         p=pad_.step(provider_?provider_():native_pad_.read(host),window_focus_,obs.game.attached,true);
         if(p.actions.device_lost||(!p.pad_ready&&prior_pad_)){cancel(host,c);return;}
-        prior_pad_=p.pad_ready;if(prior_pad_)keyboard_.reset(window_focus_);
-        auto actions=prior_pad_?p.actions:k.actions;
+        prior_pad_=p.pad_ready;
+        // rig40: an attached but idle controller must not steal keyboard movement.
+        const bool pad_active=prior_pad_&&p.physical_activity;
+        auto actions=pad_active?p.actions:k.actions;
+        if(pad_active&&magnitude(actions.movement.move)==0&&magnitude(k.actions.movement.move)>0){actions.movement.move=k.actions.movement.move;actions.movement.analog_control=false;actions.movement.jog=k.actions.movement.jog;actions.movement.sprint=k.actions.movement.sprint;actions.movement.explicit_pace=k.actions.movement.explicit_pace;}
 #if PALMETTO_HAS_STANDARD_CAMERA
         bool std_cam_changed=false;
         if(std_camera_ready_){
@@ -330,16 +340,32 @@ public:
             actual_npc[n]=e;
             const Planar relative{static_cast<float>(e.position[0]-actor.position[0]),static_cast<float>(e.position[2]-actor.position[2])};
             const bool visible=line_of_sight(c,actor,e);
-            candidates[n]={n+1,relative,true,visible};
+            candidates[n]={n+1,relative,!arcade_assist_||std::abs(e.position[1]-actor.position[1])<arcade_vertical,visible};
             // Fictional visual calibration of exact authored neutral dummy
             // geometry, otherwise exact neutral-only synthetic bubble.
             // No physical mesh-hit/contact claim; use current model-facing
             // readback, not camera assist or a request that hasn't been applied.
             const bool overlapping=spec_.interaction?
+                (arcade_assist_?actual_arcade_proximity(actor,e,spec_.model_forward_yaw_offset,visible,settled(obs.game)):
                 actual_game_dummy_window(actor,e,spec_.interaction->window,interaction_radius_,interaction_vertical_,
-                    spec_.model_forward_yaw_offset,visible,settled(obs.game)):
+                    spec_.model_forward_yaw_offset,visible,settled(obs.game))):
                 visible&&magnitude(relative)<=interaction_radius_&&std::abs(e.position[1]-actor.position[1])<interaction_vertical_;
             overlaps[n]={n+1,overlapping,npc_[n]->accepts_reaction()};
+        }
+        // rig40: fresh ordinary X (keyboard X or controller X) alone hops.
+        // Space is sprint on foot unless focus is held. Commerce keeps X while enabled.
+        {
+            const bool x_available=pad_active?p.use_x_available:true;
+            const bool selected_x=pad_active?p.x_pressed:k.x_pressed;
+            const bool x_held=k.use_x_held||(prior_pad_&&p.use_x_held);
+            const bool new_physical=x_held&&!x_physical_latched_;
+            if(!x_held)x_action_admitted_=false;
+            else if(new_physical)x_action_admitted_=x_available&&selected_x;
+            x_physical_latched_=x_held;
+            const bool x_pressed=new_physical&&x_action_admitted_;
+            const auto x_route=commerce_.preflight_x(c,host,actor,obs.game,actions,x_available,signature_.competing());
+            if(x_pressed&&!obs.game.attached&&x_route==CommercePort::XDisposition::ordinary)actions.movement.hop_pressed=true;
+            if(x_pressed&&signature_.competing())signature_.cancel_input();
         }
         auto out=session_->step(actions,obs.game,view_forward(yaw_),candidates,overlaps);
 #if PALMETTO_HAS_STANDARD_CAMERA
@@ -367,7 +393,7 @@ public:
             prior_pad_?p.use_x_held:k.use_x_held,prior_pad_&&p.radio_owns_input);
         commerce_.boost_movement(out.movement,obs.game,!out.focus.held&&!out.charging&&!out.strike.lock_motion);
         if(out.strike.reaction)commerce_.boost_comic(*out.strike.reaction);
-        if(out.focus.target){
+        if(!arcade_assist_&&out.focus.target){
             const auto target_yaw=std::atan2(out.focus.relative.x,out.focus.relative.z);
 #if PALMETTO_HAS_STANDARD_CAMERA
             if(std_camera_ready_){std_camera_.focus_toward(target_yaw,0.04F);yaw_=std_camera_.heading();}
@@ -416,7 +442,7 @@ public:
                 // LT has already resolved to service braking or reverse. No pedal
                 // in an established gear must not switch off reversing lights.
                 const auto gear=drive.throttle<0?std::optional{true}:drive.throttle>0?std::optional{false}:std::nullopt;
-                (void)lamps_.apply(c,obs.carrier,prior_pad_?p.toggle_lamps:k.toggle_lamps,gear,drive.brake>0);
+                (void)lamps_.apply(c,obs.carrier,prior_pad_?p.lamp_pressed:k.toggle_lamps,gear,drive.brake>0);
                 drove_lamps_=true;
             }
 #else

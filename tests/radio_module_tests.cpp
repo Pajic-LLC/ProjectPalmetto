@@ -118,19 +118,19 @@ void admission_and_no_public_media(){
     reset();with_radio=false;Module absent;CHECK(absent.start());absent.tick();CHECK(!seen.count&&absent.h.binds==0);
 }
 void drive_tune_exit_reenter_continuous(){
-    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::r);
+    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::t);
     CHECK(seen.state.tuned==0&&seen.metadata_ok&&m.h.radio[0].gain==1&&m.h.radio[1].gain==0);
     const auto prior=m.h.controls;const auto old_frame=seen.state.current->program.program_frame;
     m.key(sdk::Key::w,true);m.h.objects[4].position[0]+=100;m.h.objects[2].position[0]+=100;m.tick(27);
     CHECK(m.h.drives>0&&m.h.controls==prior&&m.h.radio[0].relative&&seen.state.current->program.program_frame==(old_frame+27)%100);
     m.key(sdk::Key::w,false);m.exit();CHECK(m.h.radio[0].gain==0&&seen.state.tuned==0);
     m.tick(73);m.enter();CHECK(m.h.radio[0].gain==1&&seen.state.current&&seen.state.current->program.program_frame==(10+m.h.clock)%100);
-    CHECK(m.h.binds==2&&m.h.relative_calls==2);m.tap(sdk::Key::r);
+    CHECK(m.h.binds==2&&m.h.relative_calls==2);m.tap(sdk::Key::t);
     CHECK(seen.state.tuned==1&&seen.metadata_ok&&seen.state.current->program.program_frame==(60+m.h.clock)%100&&m.h.radio[0].gain==0&&m.h.radio[1].gain==1);
     m.tap(sdk::Key::x);CHECK(!seen.state.tuned&&!seen.state.current&&m.h.radio[1].gain==0&&m.h.binds==2);
 }
 void sparse_controller_hover_and_empty_cancel(){
-    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::r);CHECK(seen.state.tuned==0);
+    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::t);CHECK(seen.state.tuned==0);
     pad.connected=true;m.tick();m.tick();const auto writes=m.h.controls;
     pad.radio_hold=true;pad.look={1,0};m.tick(); // authored slot2
     CHECK(seen.state.selector_open&&seen.state.hovered_slot==2&&seen.state.hovered==1&&seen.preview_ok&&seen.state.preview->requested_gain==0);
@@ -146,7 +146,7 @@ void sparse_controller_hover_and_empty_cancel(){
     pad.radio_hold=false;pad.radio_off=false;m.tick();CHECK(!seen.state.tuned&&m.h.radio[1].gain==0);
 }
 void malformed_metadata_and_focus_never_reuse_stale(){
-    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::r);
+    reset();Module m;CHECK(m.start());m.enter();m.tap(sdk::Key::t);
     m.h.malformed=1;m.tick();CHECK(seen.state.available&&!seen.state.current&&!seen.metadata_ok);
     m.h.malformed=0;m.tick();CHECK(seen.metadata_ok&&m.h.radio[0].gain==1);
     pad.connected=true;m.tick();m.tick();pad.radio_hold=true;pad.look={1,0};m.tick();CHECK(seen.preview_ok);
@@ -156,11 +156,11 @@ void malformed_metadata_and_focus_never_reuse_stale(){
 }
 void local_headless_and_exact_all_station_admission(){
     reset();local_source=true;Module headless;CHECK(headless.start());headless.tick();
-    headless.tap(sdk::Key::e);headless.tap(sdk::Key::r);headless.focus(false);headless.stop();
+    headless.tap(sdk::Key::e);headless.tap(sdk::Key::t);headless.focus(false);headless.stop();
     CHECK(local.factories==0&&local.routes==0&&local.closes==0&&!seen.state.available&&headless.h.binds==0);
     reset();local_source=true;Module m;CHECK(m.start());m.h.device_active=true;m.tick();
     CHECK(local.factories==1&&local.prepares==1&&seen.state.available&&seen.state.slot_count==8&&seen.state.slots[6].station==3);
-    m.enter();m.tap(sdk::Key::r);CHECK(local.selected==0&&local.audible&&seen.metadata_ok&&seen.state.current->sample_rate==44100);
+    m.enter();m.tap(sdk::Key::t);CHECK(local.selected==0&&local.audible&&seen.metadata_ok&&seen.state.current->sample_rate==44100);
     const auto switches=local.switches;
     pad.connected=true;m.tick();m.tick();pad.radio_hold=true;pad.look={1,0};m.tick();
     CHECK(seen.state.hovered==1&&seen.preview_ok&&seen.state.preview->requested_gain==0&&local.switches==switches&&local.selected==0);
@@ -183,10 +183,10 @@ void local_mixed_partial_probe_and_close_faults(){
     partial.tick();CHECK(local.factories==1&&partial.h.binds==0);partial.stop();
     reset();local_source=true;local.missing=4;Module incomplete;CHECK(incomplete.start());incomplete.h.device_active=true;incomplete.tick();
     CHECK(local.factories==1&&local.closes==1&&!seen.state.available&&!local.audible);incomplete.stop();
-    reset();local_source=true;Module drift;CHECK(drift.start());drift.h.device_active=true;drift.tick();drift.enter();drift.tap(sdk::Key::r);
+    reset();local_source=true;Module drift;CHECK(drift.start());drift.h.device_active=true;drift.tick();drift.enter();drift.tap(sdk::Key::t);
     CHECK(local.audible);drift.h.probe_invalid=true;drift.tick();CHECK(local.closes==1&&!seen.state.available&&!local.audible);
     drift.h.probe_invalid=false;drift.tick();CHECK(local.factories==1);drift.stop();
-    reset();local_source=true;Module failed;CHECK(failed.start());failed.h.device_active=true;failed.tick();failed.enter();failed.tap(sdk::Key::r);
+    reset();local_source=true;Module failed;CHECK(failed.start());failed.h.device_active=true;failed.tick();failed.enter();failed.tap(sdk::Key::t);
     local.close_failure=true;failed.stop();CHECK(seen.state.output_close_unconfirmed&&!seen.state.available&&local.factories==1);
 }
 

@@ -164,7 +164,8 @@ void test_vendor_purchase_drink_boost_real_movement(){
     config.selected=UseTarget::red_roo_drink;m.tick();CHECK(observed.red.has_can&&!observed.red.active());
     m.key(sdk::Key::x,false);m.tick();m.key(sdk::Key::x,true);m.tick();
     CHECK(observed.transaction.outcome==red_roo::Outcome::drank&&!observed.red.has_can&&observed.red.remaining_ticks==red_roo::duration_ticks);
-    m.key(sdk::Key::x,false);m.tick();m.key(sdk::Key::space,true);m.tick();
+    config.vendor=false;m.tick(); // rig40: X beside the vendor buys again, so step the vendor away before the hop
+    m.key(sdk::Key::x,false);m.tick();m.key(sdk::Key::x,true);m.tick(); // rig40: X is hop/use
     CHECK(m.h.jumps==1&&m.h.last_jump>4.1F&&m.h.last_jump<4.8F);
 }
 void test_stale_proof_vendor_region_ray_and_resume(){

@@ -87,8 +87,8 @@ void test_role_parser_and_start_gate(){
     rig.cooked_rig=clips;m.h.entity_bad=false;RuntimeModule no_timing(rig);CHECK(!no_timing.start(&m.h.api));
 }
 void test_keyboard_hop_and_wrong_tick(){
-    Module m;m.start();m.key(sdk::Key::space,true);m.tick(0.03);CHECK(m.h.positive_jumps==0&&m.h.camera_calls==0);
-    m.tick();CHECK(m.h.positive_jumps==0);m.key(sdk::Key::space,false);m.key(sdk::Key::space,true);m.tick();CHECK(m.h.positive_jumps==1);
+    Module m;m.start();m.key(sdk::Key::x,true);m.tick(0.03);CHECK(m.h.positive_jumps==0&&m.h.camera_calls==0);
+    m.tick();CHECK(m.h.positive_jumps==0);m.key(sdk::Key::x,false);m.key(sdk::Key::x,true);m.tick();CHECK(m.h.positive_jumps==1);
     m.key(sdk::Key::space,true,true);m.tick();CHECK(m.h.positive_jumps==1);
 }
 void test_actual_keyboard_charge_and_one_neighbor(){
@@ -126,7 +126,7 @@ static PadSample sample{};
 static PadSample synthetic_provider() noexcept {return sample;}
 void test_external_provider_capability_and_disconnect(){
     MockHost h;RuntimeModule runtime(palmetto_scene_spec(),&synthetic_provider);CHECK(runtime.start(&h.api));
-    sample={};sample.connected=true;runtime.update(&h.api,fixed_tick);sample.a=true;runtime.update(&h.api,fixed_tick);CHECK(h.positive_jumps==1);
+    sample={};sample.connected=true;runtime.update(&h.api,fixed_tick);sample.use_x_available=true;sample.use_x_held=true;sample.radio_off=true;runtime.update(&h.api,fixed_tick);CHECK(h.positive_jumps==1); // rig40: controller X hops
     sample.connected=false;runtime.update(&h.api,fixed_tick);CHECK(h.positive_jumps==1);sample.connected=true;runtime.update(&h.api,fixed_tick);CHECK(h.positive_jumps==1);
     runtime.stop(&h.api);
 }
@@ -226,7 +226,7 @@ void test_read_only_stop_and_payload_sizes(){
 }
 void test_trace_native_field_mapping(){
     struct Native {bool connected=true,south=true,cancel=true,north=true,view=true,hold=true,off=true;float lt=.6F,rt=.7F,move_x=.1F,move_y=.2F,x=.3F,y=.4F;};
-    const auto p=map_existing_native_pad(Native{});CHECK(p.connected&&p.a&&p.b&&p.y&&p.view&&p.radio_hold&&p.radio_off&&p.lt==.6F&&p.look.z==.4F);
+    const auto p=map_existing_native_pad(Native{});CHECK(p.connected&&p.a&&p.b&&p.y&&p.view&&p.radio_hold&&p.radio_off&&p.lt==.6F&&std::abs(p.look.z-(.4F/.5F)*((.5F-.16F)/.84F))<1e-5F);
 }
 #if defined(PALMETTO_TEST_SHARED_GAMEPAD)
 extern "C" void vice_enable_gamepad_v1() noexcept;
@@ -242,7 +242,7 @@ void test_shared_native_module_move_camera_tap(){
     shared_tick(m,pad_edge(PadEdge::view));CHECK(m.h.first_person_calls==1);
     shared_tick(m,0);const auto count=m.h.first_person_calls;
     m.h.shared_pad.tap(PadEdge::view);m.tick();CHECK(m.h.first_person_calls==count); // coalesced toggle to third person
-    m.h.shared_pad.tap(PadEdge::a);m.tick();CHECK(m.h.positive_jumps==1);
+    m.h.shared_pad.tap(PadEdge::x);m.tick();CHECK(m.h.positive_jumps==1); // rig40: controller X hops
     shared_tick(m,0);CHECK(m.h.positive_jumps==1);
     const auto reads=m.h.shared_pad.reads;sdk::Frame frame{};m.module.frame(m.module.state,&m.h.api,&frame);
     CHECK(m.h.shared_pad.reads==reads);
@@ -269,11 +269,11 @@ void test_shared_native_vehicle_and_reverse(){
     Module m;arm_shared(m);
     shared_tick(m,pad_edge(PadEdge::y));CHECK(m.h.attach_calls==1&&m.h.attachment.attached);
     m.h.shared_pad.sample.right_trigger=.8F;m.h.shared_pad.sample.left_x=.6F;
-    shared_tick(m,0);CHECK(m.h.last_throttle==.8F&&m.h.last_steering>0);
+    shared_tick(m,0);CHECK(std::abs(m.h.last_throttle-0.7905759F)<1e-5F&&m.h.last_steering>0); // rig40 shape_trigger
     m.h.shared_pad.sample.right_trigger=0;m.h.shared_pad.sample.left_trigger=.7F;
-    m.h.vehicle.forward_speed=2;shared_tick(m,0);CHECK(m.h.last_throttle==0&&m.h.last_brake==.7F);
-    m.h.vehicle.forward_speed=.1F;shared_tick(m,0);CHECK(m.h.last_throttle==-.7F&&m.h.last_brake==0);
-    m.h.vehicle.forward_speed=-1;shared_tick(m,0);CHECK(m.h.last_throttle==-.7F&&m.h.last_brake==0);
+    m.h.vehicle.forward_speed=2;shared_tick(m,0);CHECK(m.h.last_throttle==0&&std::abs(m.h.last_brake-0.6858639F)<1e-5F);
+    m.h.vehicle.forward_speed=.1F;shared_tick(m,0);CHECK(std::abs(m.h.last_throttle+0.6858639F)<1e-5F&&m.h.last_brake==0);
+    m.h.vehicle.forward_speed=-1;shared_tick(m,0);CHECK(std::abs(m.h.last_throttle+0.6858639F)<1e-5F&&m.h.last_brake==0);
     m.h.detach_ok=true;shared_tick(m,pad_edge(PadEdge::radio));
     shared_tick(m,pad_edge(PadEdge::radio)|pad_edge(PadEdge::y));CHECK(m.h.detach_calls==0);
     shared_tick(m,0);shared_tick(m,pad_edge(PadEdge::y));CHECK(m.h.detach_calls==1&&!m.h.attachment.attached);
@@ -299,14 +299,14 @@ void test_shared_native_loss_legacy_and_explicit_provider(){
     for(unsigned n=0;n<100;++n)shared_tick(m,0);
     CHECK(m.h.npc_nonzero[0]==0&&m.h.positive_jumps==0);
     m.h.shared_pad.sample.connected=0;shared_tick(m,0);
-    m.key(sdk::Key::space,true);shared_tick(m,0);CHECK(m.h.positive_jumps==1);
+    m.key(sdk::Key::x,true);shared_tick(m,0);CHECK(m.h.positive_jumps==1); // rig40: X hops, Space sprints
     Module legacy;test_native_pad::subscribe(legacy.h);
     legacy.h.api.size=sdk::host_api_v1_local_first_person_extent;legacy.start();
-    legacy.key(sdk::Key::space,true);legacy.tick();CHECK(legacy.h.positive_jumps==1&&legacy.h.shared_pad.reads==0);
+    legacy.key(sdk::Key::x,true);legacy.tick();CHECK(legacy.h.positive_jumps==1&&legacy.h.shared_pad.reads==0);
     MockHost explicit_host;test_native_pad::subscribe(explicit_host);
     RuntimeModule explicit_module(palmetto_scene_spec(),&synthetic_provider);CHECK(explicit_module.start(&explicit_host.api));
     sample={};sample.connected=true;explicit_module.update(&explicit_host.api,fixed_tick);
-    sample.a=true;explicit_module.update(&explicit_host.api,fixed_tick);CHECK(explicit_host.positive_jumps==1&&explicit_host.shared_pad.reads==0);
+    sample.use_x_available=true;sample.use_x_held=true;explicit_module.update(&explicit_host.api,fixed_tick);CHECK(explicit_host.positive_jumps==1&&explicit_host.shared_pad.reads==0);
     explicit_module.stop(&explicit_host.api);
 }
 #endif
