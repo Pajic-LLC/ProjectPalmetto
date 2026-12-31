@@ -1,0 +1,6 @@
+# Development vehicle lights
+L or D-pad Up toggles dipped headlamps when seated in the authored vehicle. Pedals are not light switches. The resolved drive command illuminates the rear service lamps while braking; reverse is retained while coasting in reverse. Releasing the seat clears brake/reverse, not the headlamp switch. No on-foot action, radio selection or held-key repeat toggles lamps.
+
+This integration writes only an existing VICE vehicle-lamp state component. On an older SDK or an unconfigured vehicle it creates no entity, material or light; existing handling and glass remain unchanged. Vehicles need individually authored emitter surfaces, appropriate off/on materials and local lamp mounts; cabin glazing is never a mount. Additional vehicle assets are not included here.
+
+For an opt-in source check set PALMETTO_VICE_MODULE_INCLUDE to the engine candidate's exact runtime include directory and enable both PALMETTO_VERIFY_SHARED_GAMEPAD and PALMETTO_VERIFY_VEHICLE_LAMPS in CMake; build and run palmetto_module_entry_tests. A scene/build advertised to include vehicle lights must compile the actual game module with PALMETTO_REQUIRE_VEHICLE_LAMPS, cook valid lamp metadata, and verify road illumination and cabin glass on the device. A source test alone is not a visual receipt, a release pin, or evidence that the map's car has lamp geometry.

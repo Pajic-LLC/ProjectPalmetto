@@ -21,6 +21,7 @@ struct MockHost {
     float actor_height=1.5F,actor_radius=.31F;
     unsigned player_commands=0,positive_jumps=0,drive_commands=0,brake_commands=0,attach_calls=0,detach_calls=0,camera_calls=0,first_person_calls=0;
     unsigned npc_nonzero[2]{};float npc_last_motion[2]{};unsigned npc_zero[2]{};std::string hint;std::uint64_t ticks=29;float last_throttle=0,last_steering=0,last_brake=0; sdk::Vector3 last_player{};sdk::CameraPose last_camera{};
+    std::array<unsigned,3> lamp_bits{};unsigned lamp_writes=0;bool has_lamps=true,drive_ok=true;
     MockHost(){
         api.context=this;
         const auto set=[&](unsigned n,sdk::EntityId id,std::uint32_t flags,double x,double z){auto& e=objects[n];e.id=id;e.flags=flags;e.region=1;e.fidelity=2;e.position[0]=x;e.position[2]=z;};
@@ -44,6 +45,7 @@ struct MockHost {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;*out=h.vehicle;return sdk::Result::success;};
         api.control_vehicle=[](void* p,sdk::EntityId id,float t,float steer,float b) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;
+            if(!h.drive_ok)return sdk::Result::blocked;
             ++h.drive_commands;if(b==1)++h.brake_commands;h.last_throttle=t;h.last_steering=steer;h.last_brake=b;return sdk::Result::success;};
         api.attach_character=[](void* p,sdk::EntityId actor,sdk::EntityId carrier,sdk::Vector3,float) noexcept {
             auto& h=*static_cast<MockHost*>(p);if(!vice_bridge::equal(actor,h.roles.actor)||!vice_bridge::equal(carrier,h.roles.vehicle))return sdk::Result::invalid_argument;
@@ -308,7 +310,60 @@ void test_shared_native_loss_legacy_and_explicit_provider(){
     explicit_module.stop(&explicit_host.api);
 }
 #endif
-int main(){const std::array tests={test_role_parser_and_start_gate,test_keyboard_hop_and_wrong_tick,test_actual_keyboard_charge_and_one_neighbor,
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+template<class H> void wire_lamps(H& h){
+ h.api.read_component_schema=[](void*,sdk::EntityId id,sdk::ComponentSchema* out) noexcept {
+   if(!vice_bridge::equal(id,*parse_uuid("1db2ef12-eebf-42c9-b6b5-235e671b6cfb")))return sdk::Result::not_found;
+   *out={};out->type=id;out->field_count=3;std::strcpy(out->name,"Vehicle lamp state");
+   const char* names[]={"headlamps","reverse_gear","service_brake"};
+   for(unsigned i=0;i<3;i++){out->fields[i].id=i+1;out->fields[i].kind=sdk::ComponentKind::boolean;std::strcpy(out->fields[i].name,names[i]);}
+   return sdk::Result::success;};
+ h.api.read_component=[](void* p,sdk::EntityId owner,sdk::EntityId type,sdk::ComponentData* out) noexcept {
+   auto& h=*static_cast<H*>(p);
+   if(!vice_bridge::equal(type,*parse_uuid("1db2ef12-eebf-42c9-b6b5-235e671b6cfb"))||!vice_bridge::equal(owner,h.roles.vehicle)||!h.has_lamps)return sdk::Result::no_component;
+   *out={};out->type=type;out->field_count=3;
+   for(unsigned i=0;i<3;i++){out->fields[i].id=i+1;out->fields[i].kind=sdk::ComponentKind::boolean;out->fields[i].boolean=h.lamp_bits[i];}
+   return sdk::Result::success;};
+ h.api.set_component=[](void* p,sdk::EntityId owner,const sdk::ComponentData* row) noexcept {
+   auto& h=*static_cast<H*>(p);if(!vice_bridge::equal(owner,h.roles.vehicle)||!h.has_lamps||row->field_count!=3)return sdk::Result::invalid_argument;
+   for(unsigned i=0;i<3;i++)h.lamp_bits[i]=row->fields[i].boolean;
+   ++h.lamp_writes;return sdk::Result::success;};
+}
+void test_keyboard_driver_lamps(){
+ Module m;wire_lamps(m.h);m.start();m.key(sdk::Key::l,true);m.tick();m.key(sdk::Key::l,false);
+ CHECK(!m.h.lamp_bits[0]&&!m.h.lamp_writes);
+ m.key(sdk::Key::e,true);m.tick();m.key(sdk::Key::e,false);m.tick();CHECK(m.h.attachment.attached);
+ m.key(sdk::Key::l,true);m.tick();CHECK(m.h.lamp_bits[0]&&m.h.lamp_writes==1);
+ m.key(sdk::Key::l,true,true);m.tick();CHECK(m.h.lamp_writes==1);
+ m.key(sdk::Key::s,true);m.tick();CHECK(m.h.lamp_bits[1]);m.key(sdk::Key::s,false);m.tick();CHECK(m.h.lamp_bits[1]);
+ m.key(sdk::Key::space,true);m.tick();CHECK(m.h.lamp_bits[2]);m.focus(false);m.tick();
+ CHECK(m.h.lamp_bits[0]&&!m.h.lamp_bits[1]&&!m.h.lamp_bits[2]);
+ Module n;wire_lamps(n.h);n.h.has_lamps=false;n.start();n.key(sdk::Key::e,true);n.tick();n.key(sdk::Key::l,true);n.tick();CHECK(n.h.lamp_writes==0);
+}
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+void test_shared_driver_lamps(){
+ Module m;wire_lamps(m.h);arm_shared(m);shared_tick(m,pad_edge(PadEdge::y));shared_tick(m,0);
+ shared_tick(m,pad_edge(PadEdge::lights));CHECK(m.h.lamp_bits[0]);shared_tick(m,0);
+ m.h.shared_pad.sample.left_trigger=.7f;m.h.vehicle.forward_speed=3;shared_tick(m,0);CHECK(m.h.lamp_bits[2]&&!m.h.lamp_bits[1]);
+ m.h.vehicle.forward_speed=0;shared_tick(m,0);CHECK(m.h.lamp_bits[1]&&!m.h.lamp_bits[2]);
+ m.h.shared_pad.sample.left_trigger=0;shared_tick(m,0);CHECK(m.h.lamp_bits[1]);
+ auto before=m.h.lamp_writes;m.h.vehicle.forward_speed=std::numeric_limits<float>::quiet_NaN();
+ shared_tick(m,pad_edge(PadEdge::lights));CHECK(m.h.lamp_writes==before&&m.h.lamp_bits[0]&&m.h.lamp_bits[1]&&!m.h.lamp_bits[2]);
+ m.h.vehicle.forward_speed=0;shared_tick(m,0);CHECK(m.h.lamp_writes==before&&m.h.lamp_bits[1]);
+ shared_tick(m,pad_edge(PadEdge::radio)|pad_edge(PadEdge::lights));CHECK(m.h.lamp_bits[0]);
+ shared_tick(m,0);m.h.drive_ok=false;shared_tick(m,pad_edge(PadEdge::lights));CHECK(m.h.lamp_bits[0]);
+ m.h.drive_ok=true;shared_tick(m,0);CHECK(m.h.lamp_bits[0]);
+}
+#endif
+#endif
+int main(){const std::array tests={
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+    test_keyboard_driver_lamps,
+#if defined(PALMETTO_TEST_SHARED_GAMEPAD)
+    test_shared_driver_lamps,
+#endif
+#endif
+    test_role_parser_and_start_gate,test_keyboard_hop_and_wrong_tick,test_actual_keyboard_charge_and_one_neighbor,
     test_focus_loss_cancels_charge,test_vehicle_authority_and_neutral,test_postmutation_unrelated_carrier_not_camera_or_radio,test_camera_toggle_and_actual_world_tick,test_external_provider_capability_and_disconnect,test_trace_native_field_mapping,test_real_scene_no_synthetic_fallback_and_disabled_interactions,test_verified_real_interaction_profile_and_drift,test_current_authored_facing_and_dummy_spacing,test_real_synthetic_dummy_one_shot_and_negative_geometry,test_lost_geometry_clears_owned_dummy_motion,test_read_only_stop_and_payload_sizes
 #if defined(PALMETTO_TEST_SHARED_GAMEPAD)
     ,test_shared_native_module_move_camera_tap,test_shared_native_focus_and_real_short_tap,test_shared_native_vehicle_and_reverse,test_shared_native_gap_requires_raw_neutral,test_shared_native_loss_legacy_and_explicit_provider

@@ -84,15 +84,15 @@ public:
         }
     }
 };
-struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false;float throttle=0,steering=0,brake=0;};
+struct KeyboardIntent {ContextActions actions{};bool radio_next=false,radio_off=false,use_x_held=false,toggle_lamps=false;float throttle=0,steering=0,brake=0;};
 class KeyboardRouter {
     using Key=vice::runtime::module::Key;
     std::array<bool,128> held_{};
-    bool focused_=true,a_press_=false,a_release_=false,b_press_=false,y_press_=false,view_press_=false,radio_next_=false,radio_off_=false;
+    bool focused_=true,a_press_=false,a_release_=false,b_press_=false,y_press_=false,view_press_=false,radio_next_=false,radio_off_=false,lamp_press_=false;
     bool down(Key id) const noexcept {const auto index=static_cast<std::size_t>(id);return index<held_.size()&&held_[index];}
 public:
     void reset(bool focused=true) noexcept {
-        held_.fill(false);focused_=focused;a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=false;
+        held_.fill(false);focused_=focused;a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=lamp_press_=false;
     }
     void event(const vice::runtime::module::Event& e) noexcept {
         using EventKind=vice::runtime::module::EventKind;
@@ -106,6 +106,7 @@ public:
             case Key::e:if(pressed)y_press_=true;break;
             case Key::c:if(pressed)view_press_=true;break;
             case Key::r:if(pressed)radio_next_=true;break;
+            case Key::l:if(pressed)lamp_press_=!lamp_press_;break;
             case Key::x:if(pressed)radio_off_=true;break;
             default:break;
         }
@@ -116,10 +117,10 @@ public:
         const float side=static_cast<float>(down(Key::d)||down(Key::right))-static_cast<float>(down(Key::a)||down(Key::left));
         if(focused_&&active){
             i.movement.move=limited({side,forward},1);i.movement.interact_pressed=y_press_;i.movement.camera_pressed=view_press_;
-            if(mounted){out.throttle=forward;out.steering=side;out.brake=down(Key::space)?1.0F:0.0F;out.radio_next=radio_next_;out.radio_off=radio_off_;}
+            if(mounted){out.toggle_lamps=lamp_press_;out.throttle=forward;out.steering=side;out.brake=down(Key::space)?1.0F:0.0F;out.radio_next=radio_next_;out.radio_off=radio_off_;}
             else{out.use_x_held=down(Key::x)||radio_off_;i.focus_held=down(Key::f);i.a_held=down(Key::space);i.a_pressed=a_press_;i.a_released=a_release_;i.b_pressed=b_press_;i.movement.sprint=down(Key::q);}
         }
-        a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=false;
+        a_press_=a_release_=b_press_=y_press_=view_press_=radio_next_=radio_off_=lamp_press_=false;
         return out;
     }
 };
