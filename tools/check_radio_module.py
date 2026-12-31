@@ -8,11 +8,11 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-# Exact reviewed development SDK headers (not a validated engine channel).
+# Exact reviewed SDK headers, including the current vice.lock.json pin.
 EXPECTED_HEADERS = {
     "815a522967a0052dca062d886ad43bc7020f4411",
     "1c589a98d4ebd19a1415103492d3f1110cb14f78",
-    # NON-RELEASE development reference ef624eb0e0989f669b2adb3b2ec5df6a986cec9c.
+    # Unreleased-game VICE main pin ef624eb0e0989f669b2adb3b2ec5df6a986cec9c.
     "82909460156733b946a611d1176c1ba5c510b32e",
 }
 SHARED_GAMEPAD_HEADERS = {

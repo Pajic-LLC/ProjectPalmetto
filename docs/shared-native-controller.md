@@ -6,7 +6,7 @@ once per accepted writable gameplay update, before the existing PadRouter.
 The reviewed source header is VICE #494's exact
 `module_api.hpp` Git blob `1c589a98d4ebd19a1415103492d3f1110cb14f78`;
 the former `815a522967a0052dca062d886ad43bc7020f4411` SDK still compiles.
-The current NON-RELEASE development reference
+The current unreleased-game pin
 `ef624eb0e0989f669b2adb3b2ec5df6a986cec9c` keeps the same gamepad-v1
 snapshot layout; its `module_api.hpp` blob is
 `82909460156733b946a611d1176c1ba5c510b32e`.

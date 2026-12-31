@@ -1,33 +1,32 @@
-# Temporary VICE development reference (NON-RELEASE)
+# Unreleased-game VICE main pin
 
-This repository currently has **no** stable `vice.lock.json`. The VICE
-validated release channel is still unpopulated (`engine_version`, revision
-and engine run are null). Leon approved pointing Project Palmetto at one
-exact VICE main commit as a clearly marked **NON-RELEASE** development
-reference for a real-world performance test.
+Project Palmetto is unreleased. Unreleased Pajic games track the latest
+[Pajic-LLC/VICE](https://github.com/Pajic-LLC/VICE) `main` by an exact
+immutable SHA, and bump that pin promptly as `main` moves. Released games
+use validated-release pinning instead.
 
 | Field | Value |
 | --- | --- |
-| Kind | Temporary development reference, **NON-RELEASE** |
-| Repository | [Pajic-LLC/VICE](https://github.com/Pajic-LLC/VICE) |
+| Channel | `main` |
+| Repository | `https://github.com/Pajic-LLC/VICE.git` |
 | Full SHA | `ef624eb0e0989f669b2adb3b2ec5df6a986cec9c` |
 | `module_api.hpp` Git blob | `82909460156733b946a611d1176c1ba5c510b32e` |
-| Machine-readable record | [`vice.dev-ref.json`](../vice.dev-ref.json) |
+| Lock | [`vice.lock.json`](../vice.lock.json) |
 
-This SHA is an immutable development checkout identity. It is not a
-validated engine release, not a stable consumer lock, and not permission
-to package or publish. Recheck the live
-[validated engine channel](https://github.com/Pajic-LLC/VICE/blob/main/release/validated-engine.json)
-before any later stable pin.
+The lock names a commit, not a moving branch. Fetch VICE `main`, confirm
+this SHA is still the tip, and advance the lock in a reviewed change when
+`main` has moved. After Palmetto ships, replace this `main` pin with the
+canonical validated release: semantic version, exact SHA, upstream CI run
+and consumer evidence from
+[validated-engine.json](https://github.com/Pajic-LLC/VICE/blob/main/release/validated-engine.json).
 
 ## Build the Palmetto bridge against this SHA
 
 Use a clean VICE checkout of exactly
-`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`. Do not follow a moving branch
-name.
+`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`.
 
 ```sh
-python3 -B tools/prepare_vice_dev_ref.py --dest /tmp/vice-ef624eb0
+python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-ef624eb0
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
   -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-ef624eb0/engine/runtime/include \
   -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
@@ -37,14 +36,14 @@ python3 -B tools/run_source_checks.py \
   --vice-include /tmp/vice-ef624eb0/engine/runtime/include
 ```
 
-`tools/prepare_vice_dev_ref.py` clones or reuses a VICE tree, checks out
-the exact SHA above, and prints the runtime include directory. It does
-not write `vice.lock.json` and does not change VICE release pointers.
+`tools/prepare_vice_pin.py` clones or reuses a VICE tree, checks out the
+exact SHA in `vice.lock.json`, and prints the runtime include directory.
+It does not change VICE itself.
 
 The optional C++23 bridge test compiles against that checkout's
 `engine/runtime/include/vice/runtime/module_api.hpp`. Source checks also
-accept the earlier reviewed development headers so older local trees
-remain usable; those older blobs are not this development reference.
+accept the earlier reviewed headers so older local trees remain usable;
+those older blobs are not the current pin.
 
 ## Engine API notes for this SHA
 
@@ -64,9 +63,8 @@ Since that last tracked SDK, VICE main also landed:
   opt-in through `vice_enable_vehicle_brakes_v1`
   (`read_vehicle_brakes` / `set_vehicle_brakes`,
   `read_vehicle_mass` / `set_vehicle_mass`). Existing modules keep their
-  ABI. Palmetto does not export that opt-in on this development
-  reference; authored mass stays an engine/content concern until a
-  reviewed game binding needs it.
+  ABI. Palmetto does not export that opt-in on this pin; authored mass
+  stays an engine/content concern until a reviewed game binding needs it.
 - Later append-only module tails after gamepad-v1 (visual joints,
   presentation proxies, motors, puppets, clip contact, vehicle brakes).
   Palmetto continues to probe optional callbacks by `HostApi` size.

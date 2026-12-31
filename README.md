@@ -6,8 +6,8 @@ This repository is publicly visible for early foundation development and continu
 
 Shared engine source belongs in [VICE](https://github.com/Pajic-LLC/VICE). See [AGENTS.md](AGENTS.md) for the synchronization and release rules.
 
-There is no stable `vice.lock.json`. A temporary **NON-RELEASE** development
-reference for an owner-approved performance test names VICE
-`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c` in
-[vice.dev-ref.json](vice.dev-ref.json) and
-[docs/vice-dev-ref-non-release.md](docs/vice-dev-ref-non-release.md).
+Project Palmetto is unreleased and tracks latest VICE `main` by the exact
+SHA in [vice.lock.json](vice.lock.json). The current pin is
+`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`. See
+[docs/vice-main-pin.md](docs/vice-main-pin.md). After the game ships, the
+lock switches to validated-release pinning.

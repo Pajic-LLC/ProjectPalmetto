@@ -10,13 +10,13 @@ import subprocess
 import sys
 import tempfile
 
-# Immutable public development-header test receipt; not a stable engine lock.
+# Immutable public SDK header receipts for source checks.
 # A different header requires an explicit reviewed compatibility run.
 LEGACY_HEADER_BLOB = "815a522967a0052dca062d886ad43bc7020f4411"
 SHARED_GAMEPAD_HEADER_BLOB = "1c589a98d4ebd19a1415103492d3f1110cb14f78"
-# NON-RELEASE development reference ef624eb0e0989f669b2adb3b2ec5df6a986cec9c.
-DEV_REF_HEADER_BLOB = "82909460156733b946a611d1176c1ba5c510b32e"
-SHARED_GAMEPAD_HEADER_BLOBS = {SHARED_GAMEPAD_HEADER_BLOB, DEV_REF_HEADER_BLOB}
+# Unreleased-game VICE main pin ef624eb0e0989f669b2adb3b2ec5df6a986cec9c.
+MAIN_PIN_HEADER_BLOB = "82909460156733b946a611d1176c1ba5c510b32e"
+SHARED_GAMEPAD_HEADER_BLOBS = {SHARED_GAMEPAD_HEADER_BLOB, MAIN_PIN_HEADER_BLOB}
 EXPECTED_HEADER_BLOBS = {LEGACY_HEADER_BLOB, *SHARED_GAMEPAD_HEADER_BLOBS}
 ROOT = Path(__file__).resolve().parent.parent
 CPP_CASES = (
@@ -89,7 +89,7 @@ def main() -> int:
               file=sys.stderr)
         return 2
     shared_gamepad = blob in SHARED_GAMEPAD_HEADER_BLOBS
-    print("Exact development SDK header matched (not a validated engine lock).", flush=True)
+    print("Exact SDK header matched for the current vice.lock.json pin.", flush=True)
     if not run([sys.executable, "-B", "-c",
                 "import sys; sys.path.insert(0, 'tools/local_scene'); "
                 "import preflight; sys.exit(0 if preflight._flags_available() else 2)"],

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or verify the NON-RELEASE VICE development reference checkout."""
+"""Prepare or verify the exact VICE checkout named by vice.lock.json."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REF_PATH = ROOT / "vice.dev-ref.json"
+LOCK_PATH = ROOT / "vice.lock.json"
+ENGINE_URL = "https://github.com/Pajic-LLC/VICE.git"
 
 
 def git_blob_sha(data: bytes) -> str:
@@ -18,15 +19,20 @@ def git_blob_sha(data: bytes) -> str:
     return hashlib.sha1(prefix + data, usedforsecurity=False).hexdigest()
 
 
-def load_ref() -> dict:
-    data = json.loads(REF_PATH.read_text(encoding="utf-8"))
-    if data.get("non_release") is not True or data.get("validated_lock") is not False:
-        raise SystemExit("vice.dev-ref.json must stay a NON-RELEASE development reference")
+def load_lock() -> dict:
+    data = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    if data.get("version") != 1 or data.get("repository") != ENGINE_URL:
+        raise SystemExit("vice.lock.json must pin the official VICE repository with schema version 1")
     revision = data.get("revision", "")
     if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
-        raise SystemExit("vice.dev-ref.json must name an exact 40-character SHA")
-    if (ROOT / "vice.lock.json").exists():
-        raise SystemExit("refusing to proceed while a stable vice.lock.json is present")
+        raise SystemExit("vice.lock.json must name an exact 40-character SHA")
+    if data.get("channel") not in {"main", "validated"}:
+        raise SystemExit("vice.lock.json channel must be main while unreleased, or validated after ship")
+    blob = data.get("module_api_blob", "")
+    if len(blob) != 40 or any(c not in "0123456789abcdef" for c in blob):
+        raise SystemExit("vice.lock.json must name the exact module_api.hpp Git blob")
+    if not data.get("module_include"):
+        raise SystemExit("vice.lock.json must name the runtime include directory")
     return data
 
 
@@ -38,37 +44,33 @@ def run(command: list[str], cwd: Path | None = None) -> str:
     return result.stdout.strip()
 
 
-def verify_checkout(path: Path, ref: dict) -> Path:
+def verify_checkout(path: Path, lock: dict) -> Path:
     if not path.is_dir():
         raise SystemExit(f"VICE checkout not found: {path}")
     head = run(["git", "-C", str(path), "rev-parse", "HEAD"])
-    if head != ref["revision"]:
-        raise SystemExit(
-            f"VICE checkout is {head}, expected NON-RELEASE SHA {ref['revision']}"
-        )
+    if head != lock["revision"]:
+        raise SystemExit(f"VICE checkout is {head}, expected pin {lock['revision']}")
     dirty = run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=all"])
     if dirty:
         raise SystemExit("VICE checkout must be clean")
-    include = path / ref["module_include"]
+    include = path / lock["module_include"]
     header = include / "vice" / "runtime" / "module_api.hpp"
     if not header.is_file():
         raise SystemExit(f"SDK header missing: {header}")
     blob = git_blob_sha(header.read_bytes())
-    if blob != ref["module_api_blob"]:
-        raise SystemExit(
-            f"module_api.hpp blob {blob} does not match {ref['module_api_blob']}"
-        )
+    if blob != lock["module_api_blob"]:
+        raise SystemExit(f"module_api.hpp blob {blob} does not match {lock['module_api_blob']}")
     return include
 
 
-def prepare(dest: Path, ref: dict) -> Path:
+def prepare(dest: Path, lock: dict) -> Path:
     dest = dest.resolve()
     if dest.exists():
-        return verify_checkout(dest, ref)
+        return verify_checkout(dest, lock)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    run(["git", "clone", "--filter=blob:none", ref["repository"], str(dest)])
-    run(["git", "-C", str(dest), "checkout", "--detach", ref["revision"]])
-    return verify_checkout(dest, ref)
+    run(["git", "clone", "--filter=blob:none", lock["repository"], str(dest)])
+    run(["git", "-C", str(dest), "checkout", "--detach", lock["revision"]])
+    return verify_checkout(dest, lock)
 
 
 def main() -> int:
@@ -77,22 +79,22 @@ def main() -> int:
     parser.add_argument("--include", type=Path, help="existing runtime include directory to verify")
     parser.add_argument("--print-include", action="store_true", help="print the verified include path")
     args = parser.parse_args()
-    ref = load_ref()
+    lock = load_lock()
     include: Path | None = None
     if args.dest:
-        include = prepare(args.dest, ref)
+        include = prepare(args.dest, lock)
     elif args.include:
         header = args.include.resolve() / "vice" / "runtime" / "module_api.hpp"
         if not header.is_file():
             raise SystemExit(f"SDK header missing: {header}")
         blob = git_blob_sha(header.read_bytes())
-        if blob != ref["module_api_blob"]:
+        if blob != lock["module_api_blob"]:
             raise SystemExit(
-                f"module_api.hpp blob {blob} does not match NON-RELEASE blob {ref['module_api_blob']}"
+                f"module_api.hpp blob {blob} does not match pin blob {lock['module_api_blob']}"
             )
         include = args.include.resolve()
     else:
-        print(ref["revision"])
+        print(lock["revision"])
         return 0
     if args.print_include or args.dest or args.include:
         print(include)
