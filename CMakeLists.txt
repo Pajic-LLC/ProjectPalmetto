@@ -18,8 +18,18 @@ endif()
 
 # Optional compile/test against a separately provided exact VICE SDK header.
 # Never fetch a floating engine or create a validated lock in this target.
-set(PALMETTO_VICE_MODULE_INCLUDE "" CACHE PATH "External verified VICE runtime include directory (development only)")
+# Temporary NON-RELEASE development reference (not vice.lock.json):
+#   SHA ef624eb0e0989f669b2adb3b2ec5df6a986cec9c
+#   include <VICE checkout>/engine/runtime/include
+# See docs/vice-dev-ref-non-release.md and vice.dev-ref.json.
+set(PALMETTO_VICE_DEV_REF_SHA "ef624eb0e0989f669b2adb3b2ec5df6a986cec9c" CACHE STRING
+    "NON-RELEASE temporary VICE development commit SHA; not a validated lock")
+set(PALMETTO_VICE_MODULE_INCLUDE "" CACHE PATH
+    "External VICE runtime include directory for the NON-RELEASE development SHA (development only)")
 option(PALMETTO_VERIFY_SHARED_GAMEPAD "Exercise the exact reviewed VICE gamepad-v1 SDK with actual exported neutral module tests" OFF)
+if(PALMETTO_VICE_MODULE_INCLUDE)
+    message(STATUS "Palmetto VICE SDK include is a NON-RELEASE development reference at ${PALMETTO_VICE_DEV_REF_SHA}")
+endif()
 if(BUILD_TESTING AND PALMETTO_VICE_MODULE_INCLUDE)
     if(NOT EXISTS "${PALMETTO_VICE_MODULE_INCLUDE}/vice/runtime/module_api.hpp")
         message(FATAL_ERROR "Exact external VICE module API header not found")

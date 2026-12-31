@@ -12,6 +12,12 @@ ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_HEADERS = {
     "815a522967a0052dca062d886ad43bc7020f4411",
     "1c589a98d4ebd19a1415103492d3f1110cb14f78",
+    # NON-RELEASE development reference ef624eb0e0989f669b2adb3b2ec5df6a986cec9c.
+    "82909460156733b946a611d1176c1ba5c510b32e",
+}
+SHARED_GAMEPAD_HEADERS = {
+    "1c589a98d4ebd19a1415103492d3f1110cb14f78",
+    "82909460156733b946a611d1176c1ba5c510b32e",
 }
 
 def main():
@@ -38,7 +44,7 @@ def main():
             exe=stage/label
             subprocess.run([*flags,"-I"+str(fixtures),*map(str,sources),"-o",str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
-        if blob=="1c589a98d4ebd19a1415103492d3f1110cb14f78":
+        if blob in SHARED_GAMEPAD_HEADERS:
             # Same game entry, genuine optional shared callback, no external
             # provider in its include search.
             exe=stage/"radio-shared-entry"

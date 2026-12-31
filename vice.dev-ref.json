@@ -1,0 +1,12 @@
+{
+  "kind": "temporary-development-reference",
+  "non_release": true,
+  "release": false,
+  "validated_lock": false,
+  "repository": "https://github.com/Pajic-LLC/VICE",
+  "revision": "ef624eb0e0989f669b2adb3b2ec5df6a986cec9c",
+  "module_api_blob": "82909460156733b946a611d1176c1ba5c510b32e",
+  "module_include": "engine/runtime/include",
+  "purpose": "Owner-approved real-world performance test. NON-RELEASE development reference only.",
+  "note": "This is not vice.lock.json and not a validated engine channel pin. The VICE validated release channel remains unpopulated. Do not treat this file as a stable consumer lock."
+}

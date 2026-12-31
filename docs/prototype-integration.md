@@ -26,11 +26,14 @@ c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -Igame \
 
 An optional C++23 bridge test compiles against an **externally supplied actual
 VICE module SDK**. It does not fetch an engine, introduce a stable lock, execute
-VICE, or prove native game compatibility:
+VICE, or prove native game compatibility. The current NON-RELEASE development
+reference for that SDK is VICE `ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`
+([vice-dev-ref-non-release.md](vice-dev-ref-non-release.md)):
 
 ```sh
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
-  -DPALMETTO_VICE_MODULE_INCLUDE=/path/to/verified/VICE/engine/runtime/include
+  -DPALMETTO_VICE_MODULE_INCLUDE=/path/to/VICE-ef624eb0e0989f669b2adb3b2ec5df6a986cec9c/engine/runtime/include \
+  -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
 cmake --build build-bridge
 ctest --test-dir build-bridge --output-on-failure
 # direct alternative

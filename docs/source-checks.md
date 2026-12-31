@@ -5,8 +5,16 @@ checks its exact public development Git blob before any build. It neither
 downloads the engine nor writes a consumer engine lock. This is source
 compatibility evidence, not engine qualification or a playable build.
 
+The current NON-RELEASE development reference is VICE
+`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c` (`module_api.hpp` blob
+`82909460156733b946a611d1176c1ba5c510b32e`). See
+[vice-dev-ref-non-release.md](vice-dev-ref-non-release.md). That SHA is
+not a stable lock.
+
 ```sh
 python3 -B tools/run_source_checks.py --vice-include /path/to/VICE/engine/runtime/include
+# NON-RELEASE helper for the exact development SHA:
+# python3 -B tools/prepare_vice_dev_ref.py --dest /tmp/vice-ef624eb0 --print-include
 ```
 
 The runner uses Python standard-library tests for local reference validation

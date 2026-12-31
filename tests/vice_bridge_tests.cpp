@@ -30,7 +30,7 @@ struct FakeHost {
             f.last_horizontal=h;return f.char_calls++==0?f.first_command:sdk::Result::success;};
         api.read_vehicle=[](void* p,sdk::EntityId id,sdk::VehicleSnapshot* out) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!f.valid_vehicle||!bridge::equal(id,entity(2)))return sdk::Result::no_vehicle;
-            *out={};out->size=f.vehicle_size;return sdk::Result::success;};
+            *out=sdk::VehicleSnapshot{};out->size=f.vehicle_size;return sdk::Result::success;};
         api.attach_character=[](void* p,sdk::EntityId id,sdk::EntityId vehicle,sdk::Vector3,float) noexcept {
             auto& f=*static_cast<FakeHost*>(p);if(!bridge::equal(id,entity(1))||!bridge::equal(vehicle,entity(2)))return sdk::Result::not_found;
             ++f.attach_calls;return f.attach_result;};
