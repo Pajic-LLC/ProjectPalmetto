@@ -9,7 +9,7 @@ use validated-release pinning instead.
 | --- | --- |
 | Channel | `main` |
 | Repository | `https://github.com/Pajic-LLC/VICE.git` |
-| Full SHA | `ef624eb0e0989f669b2adb3b2ec5df6a986cec9c` |
+| Full SHA | `1e5efc9f912114908a05e6e2097909ce6eb2c6a7` |
 | `module_api.hpp` Git blob | `82909460156733b946a611d1176c1ba5c510b32e` |
 | Lock | [`vice.lock.json`](../vice.lock.json) |
 
@@ -23,17 +23,17 @@ and consumer evidence from
 ## Build the Palmetto bridge against this SHA
 
 Use a clean VICE checkout of exactly
-`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`.
+`1e5efc9f912114908a05e6e2097909ce6eb2c6a7`.
 
 ```sh
-python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-ef624eb0
+python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-1e5efc9f
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
-  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-ef624eb0/engine/runtime/include \
+  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-1e5efc9f/engine/runtime/include \
   -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
 cmake --build build-bridge
 ctest --test-dir build-bridge --output-on-failure
 python3 -B tools/run_source_checks.py \
-  --vice-include /tmp/vice-ef624eb0/engine/runtime/include
+  --vice-include /tmp/vice-1e5efc9f/engine/runtime/include
 ```
 
 `tools/prepare_vice_pin.py` clones or reuses a VICE tree, checks out the
@@ -68,6 +68,10 @@ Since that last tracked SDK, VICE main also landed:
 - Later append-only module tails after gamepad-v1 (visual joints,
   presentation proxies, motors, puppets, clip contact, vehicle brakes).
   Palmetto continues to probe optional callbacks by `HostApi` size.
+- [#626](https://github.com/Pajic-LLC/VICE/pull/626): skip unused
+  volumetric clouds, fix night self-lit clouds/fog, and log effective
+  SSR/SSGI/`frames.csv` flags. `module_api.hpp` is unchanged from the
+  previous pin.
 
 This note records source compatibility for the named SHA. It is not a
 native cook, playable build, or performance result.
