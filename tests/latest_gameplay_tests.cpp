@@ -41,10 +41,10 @@ static void test_hold_a_jog_and_tap_a_sprint() {
 
 static void test_skuba_emote_and_slow_frame_chord() {
     static constexpr std::array<NamedClip, 4> catalog{{
-        {"Signature_Emote_Tap", 30U, 1.0},
-        {"Signature_Emote_Enter", 31U, 0.5},
-        {"Signature_Emote_Loop", 32U, 1.2},
-        {"Signature_Emote_Recover", 33U, 0.6},
+        {"Signature_Emote_Tap", 21U, 0.5},
+        {"Signature_Emote_Enter", 22U, 0.2},
+        {"Signature_Emote_Loop", 23U, 196.0/120.0},
+        {"Signature_Emote_Recover", 24U, 0.25},
     }};
     SignatureEmoteAdmission admit{};
     admit.enabled = true;
@@ -54,7 +54,14 @@ static void test_skuba_emote_and_slow_frame_chord() {
 
     const auto obs = settled_ground();
     ContextActions actions{};
+    actions.movement.focused = true;
     ContextIntent ctx{};
+    // rig41 eligibility requires the ordinary on-foot idle intent.
+    ctx.hint = ContextHint::on_foot;
+    ctx.movement.owner = ControlOwner::character;
+    ctx.movement.anchor = CameraAnchor::character;
+    ctx.movement.send_character = true;
+    ctx.movement.cue = MotionCue::idle;
 
     port.step_keyboard(true, false, obs, actions, ctx);
     CHECK(port.phase() == SignatureEmotePort::Phase::pending);

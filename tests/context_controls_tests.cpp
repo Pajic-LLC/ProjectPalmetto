@@ -22,7 +22,9 @@ void test_focus_selection_hold_release_loss(){
 }
 void test_outside_focus_a_hop_and_focused_tap(){
     ContextSession s;ContextActions i;i.a_pressed=true;i.a_released=true;
-    auto r=step(s,i);CHECK(r.movement.jump_speed>0&&!r.strike.reaction&&r.hint==ContextHint::on_foot);
+    auto r=step(s,i);CHECK(r.movement.jump_speed==0&&!r.strike.reaction); // rig40: A outside focus is pace, not hop
+    ContextSession hopper;ContextActions h=i;h.a_pressed=h.a_released=false;h.movement.hop_pressed=true; // ordinary X hop arrives as hop_pressed
+    auto hr=step(hopper,h);CHECK(hr.movement.jump_speed>0&&hr.hint==ContextHint::on_foot);
     ContextSession focused;i.focus_held=true;r=step(focused,i);CHECK(r.movement.jump_speed==0&&r.strike.kind==StrikeKind::kick&&r.strike.strength==0);
     unsigned hits=0;for(unsigned n=0;n<40;++n){r=step(focused,aiming());if(r.strike.reaction){++hits;CHECK(r.strike.reaction->target==3&&r.strike.reaction->style==ReactionStyle::kick_soft);}}
     CHECK(hits==1);
@@ -92,14 +94,14 @@ void test_gamepad_rearm_hysteresis_and_actions(){
     p.a=false;(void)pad.step(p,true,false,true);p.lt=0.3F;p.a=p.b=true;r=pad.step(p,true,false,true);
     CHECK(r.pad_ready&&r.actions.focus_held&&r.actions.a_pressed&&r.actions.a_held&&r.actions.b_pressed);
     p.lt=0.2F;r=pad.step(p,true,false,true);CHECK(r.actions.focus_held&&!r.actions.a_pressed&&!r.actions.b_pressed);
-    p.a=false;p.lt=0.1F;r=pad.step(p,true,false,true);CHECK(!r.actions.focus_held&&r.actions.a_released);
+    p.a=false;p.lt=0.1F;r=pad.step(p,true,false,true);CHECK(!r.actions.focus_held&&!r.actions.a_released); // rig40: A release is reported only inside a combat context
     p.connected=false;r=pad.step(p,true,false,true);CHECK(r.actions.device_lost&&!r.actions.a_released);
     p.connected=true;p.a=true;r=pad.step(p,true,false,true);CHECK(!r.pad_ready);
 }
 void test_vehicle_radio_ownership_and_cancel(){
     PadRouter pad;PadSample p;p.connected=true;(void)pad.step(p,true,true,true);
     p.lt=0.7F;p.rt=1;p.move={0.5F,0};p.a=p.b=true;auto r=pad.step(p,true,true,true);
-    CHECK(!r.actions.focus_held&&!r.actions.a_pressed&&!r.actions.b_pressed&&r.brake==0.7F&&r.throttle==1);
+    CHECK(!r.actions.focus_held&&!r.actions.a_pressed&&!r.actions.b_pressed&&std::abs(r.brake-(0.7F-0.045F)/0.955F)<1e-5F&&std::abs(r.throttle-(1.F-0.045F)/0.955F)<1e-5F);
     p.a=p.b=false;p.radio_hold=true;r=pad.step(p,true,true,true);CHECK(r.radio_open);
     p.b=p.y=true;r=pad.step(p,true,true,true);CHECK(r.radio_cancel&&!r.actions.b_pressed&&!r.actions.movement.interact_pressed);
     r=pad.step(p,true,true,true);CHECK(!r.radio_open&&!r.radio_confirm);

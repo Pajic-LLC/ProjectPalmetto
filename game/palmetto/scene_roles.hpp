@@ -29,7 +29,13 @@ struct RadioCueSpec {std::string_view entity,title,creator;};
 struct RadioStationSpec {std::string_view output,label;std::span<const RadioCueSpec> cues;std::uint64_t initial_phase=0;};
 struct CapsuleGeometry {float height=0,radius=0;};
 struct VehicleOrbitBox { sdk::Vector3 minimum{}, maximum{}; };
-struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};InteractionWindow window{};};
+// Measured complete visual exterior boxes in chassis-local +Y-up/+Z-forward space
+// (measured_camera_bounds). Profile names are generic; private staging maps each
+// profile to its own vehicle.
+inline constexpr VehicleOrbitBox vehicle_orbit_box_profile_a{{-0.954507107F,-0.720000029F,-2.309999785F},{0.954507107F,0.613141298F,2.189301818F}};
+inline constexpr VehicleOrbitBox vehicle_orbit_box_profile_b{{-1.09884262085F,-0.52086880507F,-2.48954057693F},{1.09837412834F,0.89512860775F,2.22892069817F}};
+inline constexpr VehicleOrbitBox vehicle_orbit_box_profile_c{{-1.0587897312633419F,-0.558919277459174F,-2.646859588614298F},{1.0587896356162259F,0.9496396330781194F,2.4565690223941363F}};
+struct InteractionProfile {bool reviewed_geometry=false;float radius=0,vertical=0;CapsuleGeometry actor{};std::array<CapsuleGeometry,8> npcs{};InteractionWindow window{};bool arcade_proximity_assist=false;};
 inline bool valid_capsule(CapsuleGeometry capsule) noexcept {
     return std::isfinite(capsule.height)&&std::isfinite(capsule.radius)&&capsule.radius>0&&capsule.height>2*capsule.radius&&capsule.height<=20;
 }

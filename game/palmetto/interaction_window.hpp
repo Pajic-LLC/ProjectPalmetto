@@ -42,4 +42,11 @@ inline bool actual_game_dummy_window(const vice_bridge::sdk::EntitySnapshot& act
         std::abs(lateral)<=window.max_lateral&&std::abs(dy)<vertical&&
         std::abs(std::atan2(lateral,forward))<=window.max_heading_error;
 }
+// Opt-in gameplay contact tolerance for actual supported world roles (rig40).
+// Reuses the finite identity, region, visibility and facing checks, with the
+// forgiving full-world arcade band instead of the narrow isolated calibration band.
+inline bool actual_arcade_proximity(const vice_bridge::sdk::EntitySnapshot& actor,
+        const vice_bridge::sdk::EntitySnapshot& other,float yaw_offset,bool visible,bool grounded) noexcept {
+    return actual_game_dummy_window(actor,other,{true,.015F,1.40F,1.047198F},1.40F,.60F,yaw_offset,visible,grounded);
+}
 } // namespace palmetto
