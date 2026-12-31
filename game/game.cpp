@@ -53,6 +53,17 @@ extern "C" VICE_GAME_MODULE_EXPORT bool vice_game_module_load(std::uint32_t vers
 // first-person request after a matching camera pose and exact world clock read.
 extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_local_first_person_v1() noexcept {}
 
+// Optional generic VICE SDK opt-ins required only when a private stage header
+// is staged alongside the public runtime (vehicle frame poses, drive-tire
+// control, cabin fixtures, motor acoustics and motor takes).
+#if defined(__has_include) && __has_include("palmetto/palmetto_private_stage.hpp")
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_frame_poses_v1() noexcept {}
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_drive_v1() noexcept {}
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_cabin_v1() noexcept {}
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_motor_take_v1() noexcept {}
+extern "C" VICE_GAME_MODULE_EXPORT void vice_enable_motor_acoustics_v1() noexcept {}
+#endif
+
 // Optional shared native gamepad capability. A module with an explicitly
 // staged external provider must not even instantiate the host's poller.
 #if !__has_include("palmetto_local_pad_provider.hpp")

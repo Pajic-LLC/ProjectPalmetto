@@ -14,6 +14,27 @@
 #else
 #define PALMETTO_HAS_STANDARD_CAMERA 0
 #endif
+namespace palmetto {
+struct PrivateVehicleInput {
+    vice::runtime::module::EntityId vehicle{};
+    vice::runtime::module::EntityId actor{};
+    vice::runtime::module::EntityId camera{};
+    std::uint64_t world_ticks=0;
+    double dt=0.0;
+    float forward_pedal=0.0F;
+    float reverse_pedal=0.0F;
+    float brake_pedal=0.0F;
+    float steer=0.0F;
+    bool handbrake=false;
+    bool service_brake=false;
+    bool toggle_lamps=false;
+    bool focused=true;
+    bool seated=false;
+    bool first_person=false;
+    bool looking_back=false;
+};
+} // namespace palmetto
+
 #if defined(__has_include) && __has_include("palmetto_private_stage.hpp")
 #include "palmetto_private_stage.hpp"
 #define PALMETTO_HAS_PRIVATE_STAGE 1
@@ -227,11 +248,17 @@ public:
             }
         }
 #endif
+#if PALMETTO_HAS_PRIVATE_STAGE && defined(PALMETTO_PRIVATE_STAGE_VEHICLE_V1)
+        if(!palmetto_private_stage_start(context,ids_->vehicle)){context.log(sdk::LogLevel::error,"Palmetto: private vehicle stage failed to initialize.");return false;}
+#endif
         native_pad_.reset_session();last_update_=std::chrono::steady_clock::now();pause_pending_=false;started_=true;commerce_.activate();context.log(sdk::LogLevel::info,"Palmetto development module: authored scene roles verified; no playable/visual qualification.");return true;
     }
     void event(const sdk::HostApi* host,const sdk::Event& e) noexcept {
         if(!started_||!host||e.size<sizeof(sdk::Event))return;
         sdk::Context c(host);keyboard_.event(e);
+#if PALMETTO_HAS_PRIVATE_STAGE && defined(PALMETTO_PRIVATE_STAGE_VEHICLE_V1)
+        palmetto_private_stage_event(e);
+#endif
         if(e.kind==sdk::EventKind::window_focus_changed){window_focus_=(e.flags&1U)!=0;if(!window_focus_)cancel(host,c);}
 #if PALMETTO_HAS_STANDARD_CAMERA
         if(std_camera_ready_){
@@ -241,7 +268,7 @@ public:
             if(window_focus_&&e.kind==sdk::EventKind::key&&(e.flags&1U)!=0&&(e.flags&2U)==0){
                 const auto kk=static_cast<sdk::Key>(e.code);
                 const bool owner=false; // keyboard camera keys; pad radio ownership is resolved per update
-                if(!owner&&(kk==sdk::Key::q||kk==sdk::Key::r))std_camera_.nudge(kk==sdk::Key::q?-0.26179939F:0.26179939F,owner);
+                if(!owner&&(kk==sdk::Key::q||(kk==sdk::Key::r&&!prior_seated_)))std_camera_.nudge(kk==sdk::Key::q?-0.26179939F:0.26179939F,owner);
                 if(!owner&&kk==sdk::Key::b&&!arcade_assist_&&!keyboard_.focus_held()&&!prior_seated_)std_camera_.shoulder();
                 if(!owner&&kk==sdk::Key::z)std_camera_.change_fov(-0.06981317F,owner);
                 if(!owner&&(kk==sdk::Key::v||kk==sdk::Key::n)&&ids_){sdk::EntitySnapshot actor{};if(read_spatial(c,ids_->actor,actor))std_camera_.inspect(actor,kk==sdk::Key::n,owner);}
@@ -419,36 +446,73 @@ public:
                     drive=current?controller_drive(p,v.forward_speed):ControllerDrive{};
                 }else drive={p.throttle,p.steering,p.brake};
             }
-            float cmd_throttle=drive.throttle,cmd_brake=drive.brake;
-#if PALMETTO_HAS_MOTOR_DRIVETRAIN
-            if(spec_.enable_drivetrain_hud&&drivetrain_.configured()&&drive_observed&&
-               c.read_vehicle(obs.carrier,v)==sdk::Result::success&&v.size>=sizeof(v)){
-                const float fwd=std::max(0.0F,drive.throttle);
-                const float rev=std::max(0.0F,-drive.throttle);
-                const bool hb=prior_pad_?p.handbrake:k.handbrake;
-                const bool svc_brake=(drive.brake>0.05F)&&!hb;
-                const auto linked=drivetrain_.step(v,fwd,rev,hb,drive.throttle,drive.brake,svc_brake,true,fixed_tick);
-                if(linked.valid){
-                    cmd_throttle=linked.throttle;
-                    cmd_brake=linked.brake;
-                    drivetrain_.publish_hud(c,obs.actor,obs.carrier,world_ticks_,linked);
+            bool handled_by_private_stage=false;
+#if PALMETTO_HAS_PRIVATE_STAGE && defined(PALMETTO_PRIVATE_STAGE_VEHICLE_V1)
+            {
+                PrivateVehicleInput pin{};
+                pin.vehicle=obs.carrier;pin.actor=obs.actor;pin.camera=ids_->camera;
+                pin.world_ticks=world_ticks_;pin.dt=fixed_tick;
+                pin.forward_pedal=std::max(0.0F,drive.throttle);
+                pin.reverse_pedal=std::max(0.0F,-drive.throttle);
+                pin.brake_pedal=std::clamp(drive.brake,0.0F,1.0F);
+                pin.steer=drive.steering;
+                pin.handbrake=prior_pad_?p.handbrake:k.handbrake;
+                pin.service_brake=(drive.brake>0.05F)&&!pin.handbrake;
+                pin.toggle_lamps=prior_pad_?p.lamp_pressed:k.toggle_lamps;
+                pin.focused=window_focus_;pin.seated=true;
+#if PALMETTO_HAS_STANDARD_CAMERA
+                pin.first_person=std_camera_ready_&&std_camera_.first_person();
+#endif
+                pin.looking_back=prior_pad_&&p.look_back;
+                sdk::DeveloperVehicleTelemetry hud_pkt{};
+                bool has_hud=false;
+                handled_by_private_stage=palmetto_private_stage_drive(c,pin,&hud_pkt,&has_hud);
+                if(handled_by_private_stage&&spec_.enable_drivetrain_hud&&has_hud){
+                    (void)c.publish_developer_vehicle_hud(hud_pkt);
                 }
             }
 #endif
-            const auto accepted=c.control_vehicle(obs.carrier,cmd_throttle,drive.steering,cmd_brake);
-#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
-            if(accepted==sdk::Result::success&&drive_observed){
-                // An accepted emergency stop without telemetry is not a gear change.
-                // LT has already resolved to service braking or reverse. No pedal
-                // in an established gear must not switch off reversing lights.
-                const auto gear=drive.throttle<0?std::optional{true}:drive.throttle>0?std::optional{false}:std::nullopt;
-                (void)lamps_.apply(c,obs.carrier,prior_pad_?p.lamp_pressed:k.toggle_lamps,gear,drive.brake>0);
-                drove_lamps_=true;
-            }
-#else
-            (void)accepted;
+            if(!handled_by_private_stage){
+                float cmd_throttle=drive.throttle,cmd_brake=drive.brake;
+#if PALMETTO_HAS_MOTOR_DRIVETRAIN
+                if(spec_.enable_drivetrain_hud&&drivetrain_.configured()&&drive_observed&&
+                   c.read_vehicle(obs.carrier,v)==sdk::Result::success&&v.size>=sizeof(v)){
+                    const float fwd=std::max(0.0F,drive.throttle);
+                    const float rev=std::max(0.0F,-drive.throttle);
+                    const bool hb=prior_pad_?p.handbrake:k.handbrake;
+                    const bool svc_brake=(drive.brake>0.05F)&&!hb;
+                    const auto linked=drivetrain_.step(v,fwd,rev,hb,drive.throttle,drive.brake,svc_brake,true,fixed_tick);
+                    if(linked.valid){
+                        cmd_throttle=linked.throttle;
+                        cmd_brake=linked.brake;
+                        drivetrain_.publish_hud(c,obs.actor,obs.carrier,world_ticks_,linked);
+                    }
+                }
 #endif
+                const auto accepted=c.control_vehicle(obs.carrier,cmd_throttle,drive.steering,cmd_brake);
+#if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
+                if(accepted==sdk::Result::success&&drive_observed){
+                    // An accepted emergency stop without telemetry is not a gear change.
+                    // LT has already resolved to service braking or reverse. No pedal
+                    // in an established gear must not switch off reversing lights.
+                    const auto gear=drive.throttle<0?std::optional{true}:drive.throttle>0?std::optional{false}:std::nullopt;
+                    (void)lamps_.apply(c,obs.carrier,prior_pad_?p.lamp_pressed:k.toggle_lamps,gear,drive.brake>0);
+                    drove_lamps_=true;
+                }
+#else
+                (void)accepted;
+#endif
+            }
         }
+#if PALMETTO_HAS_PRIVATE_STAGE && defined(PALMETTO_PRIVATE_STAGE_VEHICLE_V1)
+        else {
+            PrivateVehicleInput pin{};
+            pin.vehicle=ids_->vehicle;pin.actor=ids_->actor;pin.camera=ids_->camera;
+            pin.world_ticks=world_ticks_;pin.dt=fixed_tick;
+            pin.focused=window_focus_;pin.seated=false;
+            (void)palmetto_private_stage_drive(c,pin,nullptr,nullptr);
+        }
+#endif
 #if defined(VICE_GAME_SDK_VEHICLE_LAMP_DRIVER_V1)
         if(drove_lamps_&&!obs.game.attached){lamps_.release(c,ids_->vehicle);drove_lamps_=false;}
 #endif
@@ -529,6 +593,9 @@ public:
         lamps_.forget();drove_lamps_=false;
 #endif
         keyboard_.reset(false);(void)pad_.step({},false,false,false);prior_pad_=false;
+#if PALMETTO_HAS_PRIVATE_STAGE && defined(PALMETTO_PRIVATE_STAGE_VEHICLE_V1)
+        palmetto_private_stage_stop();
+#endif
         signature_.cancel_input();drivetrain_.reset();native_pad_.reset_session();radio_.release_after_stop();commerce_.stop();started_=false;session_.reset();rig_.reset();
     }
 };
