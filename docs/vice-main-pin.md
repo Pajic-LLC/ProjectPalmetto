@@ -9,7 +9,7 @@ use validated-release pinning instead.
 | --- | --- |
 | Channel | `main` |
 | Repository | `https://github.com/Pajic-LLC/VICE.git` |
-| Full SHA | `1e5efc9f912114908a05e6e2097909ce6eb2c6a7` |
+| Full SHA | `537fa25eb6ab1920bf62849bdc679295b930a70b` |
 | `module_api.hpp` Git blob | `82909460156733b946a611d1176c1ba5c510b32e` |
 | Lock | [`vice.lock.json`](../vice.lock.json) |
 
@@ -23,17 +23,17 @@ and consumer evidence from
 ## Build the Palmetto bridge against this SHA
 
 Use a clean VICE checkout of exactly
-`1e5efc9f912114908a05e6e2097909ce6eb2c6a7`.
+`537fa25eb6ab1920bf62849bdc679295b930a70b`.
 
 ```sh
-python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-1e5efc9f
+python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-537fa25e
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
-  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-1e5efc9f/engine/runtime/include \
+  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-537fa25e/engine/runtime/include \
   -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
 cmake --build build-bridge
 ctest --test-dir build-bridge --output-on-failure
 python3 -B tools/run_source_checks.py \
-  --vice-include /tmp/vice-1e5efc9f/engine/runtime/include
+  --vice-include /tmp/vice-537fa25e/engine/runtime/include
 ```
 
 `tools/prepare_vice_pin.py` clones or reuses a VICE tree, checks out the
@@ -72,6 +72,12 @@ Since that last tracked SDK, VICE main also landed:
   volumetric clouds, fix night self-lit clouds/fog, and log effective
   SSR/SSGI/`frames.csv` flags. `module_api.hpp` is unchanged from the
   previous pin.
+- [#627](https://github.com/Pajic-LLC/VICE/pull/627): environment time,
+  sun, moon, and weather debug scrubber.
+- [#628](https://github.com/Pajic-LLC/VICE/pull/628): authored environment
+  weather presets, and clouds stay under panorama skies unless the
+  effective weather has no visible coverage. `module_api.hpp` remains
+  unchanged.
 
 This note records source compatibility for the named SHA. It is not a
 native cook, playable build, or performance result.

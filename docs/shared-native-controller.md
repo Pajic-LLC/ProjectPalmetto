@@ -7,7 +7,7 @@ The reviewed source header is VICE #494's exact
 `module_api.hpp` Git blob `1c589a98d4ebd19a1415103492d3f1110cb14f78`;
 the former `815a522967a0052dca062d886ad43bc7020f4411` SDK still compiles.
 The current unreleased-game pin
-`1e5efc9f912114908a05e6e2097909ce6eb2c6a7` keeps the same gamepad-v1
+`537fa25eb6ab1920bf62849bdc679295b930a70b` keeps the same gamepad-v1
 snapshot layout; its `module_api.hpp` blob is
 `82909460156733b946a611d1176c1ba5c510b32e`.
 Missing old table extent, absent callback, unavailable host result,
