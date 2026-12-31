@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_HEADERS = {
     "815a522967a0052dca062d886ad43bc7020f4411",
     "1c589a98d4ebd19a1415103492d3f1110cb14f78",
-    # Unreleased-game VICE main pin 537fa25eb6ab1920bf62849bdc679295b930a70b.
+    # Unreleased-game VICE main pin d33ac0be535b86ab8774172d21bb125f6a0e3e67.
     "82909460156733b946a611d1176c1ba5c510b32e",
 }
 SHARED_GAMEPAD_HEADERS = {

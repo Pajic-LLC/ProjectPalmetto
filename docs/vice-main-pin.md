@@ -9,7 +9,7 @@ use validated-release pinning instead.
 | --- | --- |
 | Channel | `main` |
 | Repository | `https://github.com/Pajic-LLC/VICE.git` |
-| Full SHA | `537fa25eb6ab1920bf62849bdc679295b930a70b` |
+| Full SHA | `d33ac0be535b86ab8774172d21bb125f6a0e3e67` |
 | `module_api.hpp` Git blob | `82909460156733b946a611d1176c1ba5c510b32e` |
 | Lock | [`vice.lock.json`](../vice.lock.json) |
 
@@ -23,17 +23,17 @@ and consumer evidence from
 ## Build the Palmetto bridge against this SHA
 
 Use a clean VICE checkout of exactly
-`537fa25eb6ab1920bf62849bdc679295b930a70b`.
+`d33ac0be535b86ab8774172d21bb125f6a0e3e67`.
 
 ```sh
-python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-537fa25e
+python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-d33ac0be
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
-  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-537fa25e/engine/runtime/include \
+  -DPALMETTO_VICE_MODULE_INCLUDE=/tmp/vice-d33ac0be/engine/runtime/include \
   -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
 cmake --build build-bridge
 ctest --test-dir build-bridge --output-on-failure
 python3 -B tools/run_source_checks.py \
-  --vice-include /tmp/vice-537fa25e/engine/runtime/include
+  --vice-include /tmp/vice-d33ac0be/engine/runtime/include
 ```
 
 `tools/prepare_vice_pin.py` clones or reuses a VICE tree, checks out the
