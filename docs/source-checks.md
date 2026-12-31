@@ -6,14 +6,14 @@ downloads the engine nor writes a consumer engine lock. This is source
 compatibility evidence, not engine qualification or a playable build.
 
 The current unreleased-game pin is VICE main
-`d33ac0be535b86ab8774172d21bb125f6a0e3e67` (`module_api.hpp` blob
+`64596b90ca5709225cf74b53b7c6b545487f9e94` (`module_api.hpp` blob
 `82909460156733b946a611d1176c1ba5c510b32e`). See
 [vice-main-pin.md](vice-main-pin.md) and [`vice.lock.json`](../vice.lock.json).
 
 ```sh
 python3 -B tools/run_source_checks.py --vice-include /path/to/VICE/engine/runtime/include
 # Helper for the exact pin SHA:
-# python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-d33ac0be --print-include
+# python3 -B tools/prepare_vice_pin.py --dest /tmp/vice-64596b90 --print-include
 ```
 
 The runner uses Python standard-library tests for local reference validation
