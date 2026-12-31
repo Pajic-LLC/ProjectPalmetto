@@ -8,6 +8,6 @@ Shared engine source belongs in [VICE](https://github.com/Pajic-LLC/VICE). See [
 
 Project Palmetto is unreleased and tracks latest VICE `main` by the exact
 SHA in [vice.lock.json](vice.lock.json). The current pin is
-`1e5efc9f912114908a05e6e2097909ce6eb2c6a7`. See
+`537fa25eb6ab1920bf62849bdc679295b930a70b`. See
 [docs/vice-main-pin.md](docs/vice-main-pin.md). After the game ships, the
 lock switches to validated-release pinning.
