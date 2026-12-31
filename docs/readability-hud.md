@@ -1,9 +1,9 @@
 # Minimal contextual HUD state (source only)
 
-The current public VICE development SDK
+The discovery public VICE SDK
 (`4733689e155f7c7a2ea3ee3f82adcefb8039e4fb`, module API blob
 `815a522967a0052dca062d886ad43bc7020f4411`) is an immutable inspection
-reference, not a validated consumer lock. Its `Frame` provides clear color and
+reference. The current unreleased-game pin is in `vice.lock.json`. Its `Frame` provides clear color and
 optional offline-focus/blur state; no module game HUD text, quad, marker,
 world-to-screen or overlay draw callback is exposed. The runtime's
 `VICE_RUNTIME_HUD` / `window->set_debug_overlay` is host-owned performance

@@ -25,12 +25,15 @@ c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -Igame \
 ```
 
 An optional C++23 bridge test compiles against an **externally supplied actual
-VICE module SDK**. It does not fetch an engine, introduce a stable lock, execute
-VICE, or prove native game compatibility:
+VICE module SDK**. It does not fetch an engine, execute VICE, or prove native
+game compatibility. The current unreleased-game pin for that SDK is VICE main
+`ef624eb0e0989f669b2adb3b2ec5df6a986cec9c`
+([vice-main-pin.md](vice-main-pin.md)):
 
 ```sh
 cmake -S . -B build-bridge -DBUILD_TESTING=ON \
-  -DPALMETTO_VICE_MODULE_INCLUDE=/path/to/verified/VICE/engine/runtime/include
+  -DPALMETTO_VICE_MODULE_INCLUDE=/path/to/VICE-ef624eb0e0989f669b2adb3b2ec5df6a986cec9c/engine/runtime/include \
+  -DPALMETTO_VERIFY_SHARED_GAMEPAD=ON
 cmake --build build-bridge
 ctest --test-dir build-bridge --output-on-failure
 # direct alternative
@@ -45,9 +48,10 @@ The verified source discovery baseline for this development work is VICE main
 `815a522967a0052dca062d886ad43bc7020f4411`. The exact 68,673-byte header
 was compiled against in a temporary cloud test directory not included here.
 At discovery the canonical [validated engine channel](https://github.com/Pajic-LLC/VICE/blob/4733689e155f7c7a2ea3ee3f82adcefb8039e4fb/release/validated-engine.json)
-was still null. The SHA is an immutable development reference, not a stable
-consumer lock. Reconcile current validated release and consumer compatibility
-before packaging, per [engine sync](https://github.com/Pajic-LLC/VICE/blob/4733689e155f7c7a2ea3ee3f82adcefb8039e4fb/docs/engine-sync.md).
+was still null. That discovery SHA is not the current pin. Palmetto is
+unreleased and tracks latest VICE `main` by the exact SHA in
+[`vice.lock.json`](../vice.lock.json). After ship, switch to validated-release
+pinning, per [engine sync](https://github.com/Pajic-LLC/VICE/blob/main/docs/engine-sync.md).
 
 Verified API source: [game module ABI](https://github.com/Pajic-LLC/VICE/blob/4733689e155f7c7a2ea3ee3f82adcefb8039e4fb/engine/runtime/include/vice/runtime/module_api.hpp),
 [authored character controls](https://github.com/Pajic-LLC/VICE/blob/4733689e155f7c7a2ea3ee3f82adcefb8039e4fb/docs/architecture/authored-characters.md),
@@ -162,7 +166,7 @@ require fresh neutral input; do not synthesize held controls.
 - Stage the authorized local test scene outside public Git, using source-only
   adapters and explicit private content authority; verify available resource IDs
   and no unintended visibility/copying. Confirm current verified engine build and
-  compatible consumer/runtime versions; no floating or unvalidated stable pin.
+  compatible consumer/runtime versions; keep the exact SHA in `vice.lock.json` current.
 - Build the actual `Game` module and project/cook/package using VICE's existing
   external `VICE_GAME_SOURCE` / `VICE_GAME_MODULE_INCLUDE` module contract and
   the actual scene project manifest. A compile of this proposal is not that build.
@@ -260,7 +264,8 @@ header must replace the neutral fixture before actual cook. Inspect exact
 resource/collision/role/asset rights and runtime compatibility; no arbitrary
 legacy `.vworldc` or paired executable reuse. Player spawn, role UUIDs and all
 rig catalog/marker/input values must be drawn from independently verified local
-staging receipts. Engine source remains canonical; no stable lock is added.
+staging receipts. Engine source remains canonical; the generated stage does
+not copy `vice.lock.json`.
 
 Actual VICE `runtime.cpp` at discovery only supplies 120 Hz fixed update when
 authored physics is enabled. `RuntimeModule` refuses variable/nonfinite delta,

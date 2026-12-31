@@ -58,7 +58,7 @@ struct MockCommerceHost {
             return sdk::Result::success;
         };
         api.read_vehicle=[](void* p,sdk::EntityId id,sdk::VehicleSnapshot* out) noexcept {
-            auto& h=*static_cast<MockCommerceHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;*out={};return sdk::Result::success;
+            auto& h=*static_cast<MockCommerceHost*>(p);if(!vice_bridge::equal(id,h.roles.vehicle))return sdk::Result::no_vehicle;*out=sdk::VehicleSnapshot{};return sdk::Result::success;
         };
         api.control_vehicle=[](void*,sdk::EntityId,float,float,float) noexcept {return sdk::Result::success;};
         api.attach_character=[](void* p,sdk::EntityId actor,sdk::EntityId car,sdk::Vector3,float) noexcept {
